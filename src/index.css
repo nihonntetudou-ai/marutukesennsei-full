@@ -1,0 +1,270 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  }
+
+  .font-maru {
+    font-family: "Zen Maru Gothic", "Noto Sans JP", sans-serif;
+  }
+}
+
+/* ============================================================
+   学校プリント風の印刷スタイル
+   ============================================================ */
+
+/* --- 用紙サイズ切替 CSS クラス --- */
+.paper-a4 { --paper-w: 210mm; --paper-h: 297mm; }
+.paper-b5 { --paper-w: 182mm; --paper-h: 257mm; }
+.paper-b4 { --paper-w: 257mm; --paper-h: 364mm; }
+
+@media print {
+  /* デフォルトは A4 — JS で body にクラスを付けて切り替える */
+  @page { size: A4 portrait; margin: 10mm 12mm; }
+  body.paper-b5 @page { size: B5 portrait; margin: 8mm 10mm; }
+
+  body {
+    background: white !important;
+    color: #111 !important;
+    font-size: 11pt;
+    line-height: 1.65;
+  }
+
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+
+  .print-page-break {
+    page-break-after: always;
+    break-after: page;
+  }
+  .print-avoid-break {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  /* プリント用紙のカード装飾をリセット */
+  .school-sheet {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    background: white !important;
+  }
+}
+
+/* ============================================================
+   画面上のプレビュー：学校プリント風スタイル
+   ============================================================ */
+
+/* プリント用紙 */
+.school-sheet {
+  position: relative;
+  background: #fff;
+  color: #111;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+/* ヘッダー帯（教科名 + タイトル） */
+.school-sheet-header {
+  border: 2.5px solid #111;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.school-sheet-header .subject-badge {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  border: 2px solid #111;
+  padding: 4px 14px;
+  min-width: 72px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.school-sheet-header .title-area {
+  flex: 1;
+}
+.school-sheet-header .title-area h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+.school-sheet-header .title-area p {
+  font-size: 11px;
+  color: #555;
+  margin-top: 2px;
+}
+
+/* 名前欄 */
+.school-name-row {
+  border: 2.5px solid #111;
+  border-top: none;
+  display: flex;
+  align-items: stretch;
+  font-size: 13px;
+}
+.school-name-row > div {
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.school-name-row .cell-label {
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.school-name-row .cell-value {
+  flex: 1;
+  border-bottom: 1.5px solid #333;
+  min-width: 60px;
+  min-height: 22px;
+  font-weight: 600;
+}
+.school-name-row .cell-divider {
+  width: 0;
+  border-right: 1.5px solid #999;
+}
+.school-name-row .score-cell {
+  border-left: 2.5px solid #111;
+  min-width: 100px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 14px;
+  gap: 2px;
+}
+.school-name-row .score-cell span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #555;
+}
+
+/* 問題エリア */
+.school-question {
+  border: 1.5px solid #333;
+  border-top: none;
+  padding: 12px 16px;
+  position: relative;
+}
+.school-question:first-of-type {
+  border-top: 1.5px solid #333;
+}
+.school-question .q-number {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  font-size: 20px;
+  font-weight: 900;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.school-question .q-body {
+  margin-left: 36px;
+}
+.school-question .q-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #666;
+  margin-bottom: 4px;
+}
+.school-question .q-meta .unit-name {
+  font-weight: 700;
+  color: #333;
+}
+.school-question .q-text {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+
+/* 解答欄 */
+.school-answer-box {
+  margin-top: 10px;
+  margin-left: 36px;
+  border: 1.5px solid #666;
+  min-height: 56px;
+  padding: 6px 10px;
+  position: relative;
+  background: repeating-linear-gradient(
+    transparent,
+    transparent 27px,
+    #e5e7eb 27px,
+    #e5e7eb 28px
+  );
+}
+.school-answer-box .box-label {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  font-size: 10px;
+  color: #999;
+  background: #fff;
+  padding: 0 4px;
+}
+
+/* ヒント欄（枠外・右下） */
+.school-hint {
+  margin-top: 4px;
+  margin-left: 36px;
+  font-size: 11px;
+  color: #888;
+}
+.school-hint::before {
+  content: "💡 ヒント：";
+  font-weight: 600;
+}
+
+/* 解答表示モード */
+.school-answer-reveal {
+  margin-top: 8px;
+  margin-left: 36px;
+  border: 1.5px dashed #999;
+  background: #fef9f0;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.school-answer-reveal .answer-label {
+  font-weight: 800;
+  color: #b91c1c;
+}
+.school-answer-reveal .explanation {
+  color: #555;
+  margin-top: 4px;
+}
+
+/* フッター */
+.school-sheet-footer {
+  border: 2.5px solid #111;
+  border-top: none;
+  padding: 8px 16px;
+  font-size: 11px;
+  color: #666;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* 画面プレビューの用紙影 */
+@media screen {
+  .school-sheet {
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .school-sheet.preview-b4 {
+    max-width: 950px;
+  }
+}

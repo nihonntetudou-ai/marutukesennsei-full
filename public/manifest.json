@@ -1,0 +1,23 @@
+{
+  "name": "丸つけ先生",
+  "short_name": "丸つけ先生",
+  "description": "秋田県高校入試対策・AIプリント自動生成＆自動採点アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fafaf9",
+  "theme_color": "#e11d48",
+  "lang": "ja",
+  "categories": ["education"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [],
+  "shortcuts": [
+    { "name": "今週のプリント", "url": "/?tab=prints", "description": "毎日プリントを開く" },
+    { "name": "まちがい直し", "url": "/?tab=wrong", "description": "まちがい直し問題集" },
+    { "name": "採点する", "url": "/?tab=prints&action=grade", "description": "プリント写真を撮って採点" }
+  ]
+}
