@@ -168,8 +168,7 @@ function resolveUser(req, store) {
 }
 
 function isProActive(req, user) {
-  const isAppHeader = req.headers['x-app-env'] === 'app';
-  return isAppHeader || user.plan === 'family_pro';
+  return req.headers['x-app-env'] === 'app' && user?.plan === 'app_pro';
 }
 
 const app = express();
@@ -252,8 +251,13 @@ app.put('/api/account/plan', (req, res) => {
   const store = loadStore();
   const { user } = resolveUser(req, store);
   const { plan } = req.body || {};
-  if (!['free', 'app_pro', 'family_pro'].includes(plan)) {
+  if (!['free', 'app_pro'].includes(plan)) {
     return res.status(400).json({ error: '不正なプランです' });
+  }
+  if (plan === 'app_pro' && req.headers['x-app-env'] !== 'app') {
+    return res
+      .status(403)
+      .json({ error: 'アプリ版プランの契約（Apple Pay）はiPhone/iPadアプリ内でのみ行えます' });
   }
   user.plan = plan;
   saveStore(store);
@@ -275,7 +279,7 @@ app.put('/api/settings', (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
   const incoming = { ...req.body };
-  // ブラウザ無料版の場合は1日最大5問に制限
+  // ブラウザ無料版または未契約時は1日最大5問に制限
   if (!isProActive(req, user) && incoming.dailyProblemCount > 5) {
     incoming.dailyProblemCount = 5;
   }

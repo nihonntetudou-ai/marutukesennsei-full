@@ -4,7 +4,7 @@ export type Subject = '国語' | '算数・数学' | '英語' | '理科' | '社�
 export type MarkStatus = '○' | '△' | '×';
 export type PaperSize = 'A4' | 'B5' | 'B4';
 export type TeacherPersona = 'gentle' | 'cool' | 'passionate';
-export type PlanId = 'free' | 'app_pro' | 'family_pro';
+export type PlanId = 'free' | 'app_pro';
 export type AccountRole = 'student' | 'parent' | 'teacher';
 
 export interface UserAccount {

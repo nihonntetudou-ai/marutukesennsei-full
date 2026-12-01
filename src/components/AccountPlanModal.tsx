@@ -11,6 +11,7 @@ import {
   Sparkles,
   Server,
   Layers,
+  Lock,
 } from 'lucide-react';
 import { AccountRole, PlanId, UserAccount } from '../types';
 import { detectAppEnvironment, EffectiveAccess, PLANS } from '../plans';
@@ -23,12 +24,11 @@ import {
   updateAccountPlan,
   updateAccountProfile,
 } from '../api';
+import { ApplePaySheet } from './ApplePaySheet';
 
 interface AccountPlanModalProps {
   user?: UserAccount;
   access: EffectiveAccess;
-  liquidGlassPreview: boolean;
-  onToggleLiquidGlassPreview: (v: boolean) => void;
   onClose: () => void;
   onReloadState: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -43,8 +43,6 @@ const ROLE_LABELS: Record<AccountRole, string> = {
 export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   user,
   access,
-  liquidGlassPreview,
-  onToggleLiquidGlassPreview,
   onClose,
   onReloadState,
   onNotify,
@@ -58,6 +56,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   const [serverUrl, setServerUrl] = useState(getApiServerUrl());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showApplePay, setShowApplePay] = useState(false);
 
   const env = detectAppEnvironment();
   const isGuest = !user || user.id === 'guest';
@@ -101,12 +100,18 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     }
   };
 
-  const handleSelectPlan = async (planId: PlanId) => {
+  const handleApplePayContract = async () => {
+    await updateAccountPlan('app_pro');
+    await onReloadState();
+    onNotify('Apple Pay でのアプリ版プレミアム契約が完了しました！');
+  };
+
+  const handleDowngradeFree = async () => {
     setBusy(true);
     try {
-      await updateAccountPlan(planId);
+      await updateAccountPlan('free');
       await onReloadState();
-      onNotify(`プランを「${PLANS[planId].name}」に設定しました`);
+      onNotify('無料プランに戻しました');
     } finally {
       setBusy(false);
     }
@@ -151,7 +156,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
             }`}
           >
             <Crown className="w-4 h-4" />
-            プラン＆アプリ特典
+            プラン（ブラウザ無料 / アプリ版）
           </button>
           <button
             onClick={() => setSection('account')}
@@ -173,7 +178,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
             }`}
           >
             <Smartphone className="w-4 h-4" />
-            Xcode / Liquid Glass設定
+            Xcode / iOSアプリ接続
           </button>
         </div>
 
@@ -184,35 +189,38 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
               <div className="bg-gradient-to-r from-rose-50 via-amber-50 to-sky-50 border border-rose-200 rounded-2xl p-4 space-y-1.5">
                 <div className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <Smartphone className="w-4 h-4 text-[#E63946]" />
-                  ブラウザは「無料版」・アプリを入れると「Liquid Glass＋全機能」が解放！
+                  ブラウザは「無料版のみ」・iPhoneアプリを入れると「Liquid Glass＋Apple Pay契約」に対応！
                 </div>
                 <p className="text-xs text-stone-700 leading-relaxed">
-                  通常のWebブラウザからは無料版（1日5問まで・基本採点）としてすぐ試せます。
-                  iPhoneにアプリ（XcodeでビルドしたiOSアプリ、またはSafariから「ホーム画面に追加」）を入れると、<strong>Apple Liquid Glassデザイン</strong>になり、1,000問生成・赤ペン質問チャット・類題ジェネレーター・月間成績表分析がすべて解放されます！
+                  通常のWebブラウザでは<strong>無料版（1日5問まで）</strong>のみ利用でき、Proプランの選択やLiquid Glass表示はできません。
+                  XcodeでビルドしたiOSアプリまたはiPhoneホーム画面アプリから開くと<strong>Liquid Glassデザイン</strong>が適用され、アプリ内で<strong>Apple Pay</strong>からプレミアム契約ができます。
                 </p>
               </div>
 
-              <div className="grid md:grid-cols-3 gap-4">
-                {(['free', 'app_pro', 'family_pro'] as PlanId[]).map((pid) => {
+              <div className="grid md:grid-cols-2 gap-4">
+                {(['free', 'app_pro'] as PlanId[]).map((pid) => {
                   const p = PLANS[pid];
-                  const selected = (user?.plan || 'free') === pid;
+                  const isEffectiveFree = access.tier === 'free' && pid === 'free';
+                  const isEffectivePro = access.tier === 'pro' && pid === 'app_pro';
+                  const isActiveCard = isEffectiveFree || isEffectivePro;
+
                   return (
                     <div
                       key={pid}
-                      className={`rounded-2xl border p-4 flex flex-col justify-between space-y-4 ${
-                        selected
+                      className={`rounded-2xl border p-5 flex flex-col justify-between space-y-4 ${
+                        isActiveCard
                           ? 'border-[#E63946] bg-rose-50/40 ring-2 ring-[#E63946]/20'
                           : 'border-stone-200 bg-white'
                       }`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-extrabold px-2 py-0.5 rounded-full bg-stone-900 text-white">
+                          <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-stone-900 text-white">
                             {p.badge}
                           </span>
-                          {selected && (
+                          {isActiveCard && (
                             <span className="text-[11px] font-bold text-[#E63946]">
-                              選択中のプラン
+                              現在利用中
                             </span>
                           )}
                         </div>
@@ -229,18 +237,42 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                         </ul>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleSelectPlan(pid)}
-                        className={`w-full py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                          selected
-                            ? 'bg-stone-800 text-white'
-                            : 'bg-[#E63946] text-white hover:bg-rose-700'
-                        }`}
-                      >
-                        {selected ? '設定中' : 'このプランを選択'}
-                      </button>
+                      {pid === 'free' ? (
+                        isEffectivePro ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={handleDowngradeFree}
+                            className="w-full py-2.5 rounded-xl border border-stone-300 text-stone-700 text-xs font-bold hover:bg-stone-100 cursor-pointer"
+                          >
+                            無料プランに戻す
+                          </button>
+                        ) : (
+                          <div className="w-full py-2.5 rounded-xl bg-stone-200 text-stone-700 text-xs font-bold text-center">
+                            現在ご利用中（無料版）
+                          </div>
+                        )
+                      ) : env.isApp ? (
+                        isEffectivePro ? (
+                          <div className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold text-center">
+                             Pay で契約済み（利用中）
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowApplePay(true)}
+                            className="w-full py-3 rounded-xl bg-black text-white text-sm font-bold hover:bg-stone-900 transition shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                          >
+                            <span> Pay</span>
+                            <span>で契約する</span>
+                          </button>
+                        )
+                      ) : (
+                        <div className="w-full py-2.5 px-3 rounded-xl bg-stone-100 border border-stone-200 text-stone-500 text-xs font-bold text-center flex items-center justify-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5" />
+                          ブラウザでは選択不可（iOSアプリ限定）
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -251,7 +283,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
           {/* ========== アカウント設定画面 ========== */}
           {section === 'account' && (
             <div className="grid md:grid-cols-2 gap-6">
-              {/* 現在のアカウント編集 */}
               <div className="rounded-2xl border border-stone-200 p-5 space-y-4 bg-stone-50/60">
                 <h4 className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <User className="w-4 h-4 text-[#E63946]" />
@@ -262,7 +293,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                     ID：<strong>{user?.username || 'guest'}</strong>
                   </div>
                   <div>
-                    現在のプラン：<strong>{PLANS[user?.plan || 'free'].name}</strong>
+                    利用形態：<strong>{access.reasonLabel}</strong>
                   </div>
                 </div>
 
@@ -315,7 +346,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                 </div>
               </div>
 
-              {/* 新規登録・ログイン */}
               <form
                 onSubmit={handleAuthSubmit}
                 className="rounded-2xl border border-stone-200 p-5 space-y-3 bg-white"
@@ -401,65 +431,46 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
             </div>
           )}
 
-          {/* ========== Xcode / Liquid Glass設定 ========== */}
+          {/* ========== Xcode / iOSアプリ接続 ========== */}
           {section === 'xcode' && (
             <div className="space-y-5">
-              {/* Liquid Glass プレビュー切替 */}
-              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-sm text-sky-950 flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-sky-600" />
-                    Apple Liquid Glass UI（アプリ側デザイン）
-                  </div>
-                  <p className="text-xs text-sky-900">
-                    {env.isApp
-                      ? '現在アプリ環境のため Liquid Glass が自動で有効です。'
-                      : 'ブラウザ上でもアプリ側の Liquid Glass デザインをプレビューできます。'}
-                  </p>
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 space-y-1">
+                <div className="font-bold text-sm text-sky-950 flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-sky-600" />
+                  Apple Liquid Glass UI（アプリ側限定デザイン）
                 </div>
-                {!env.isApp && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleLiquidGlassPreview(!liquidGlassPreview)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
-                      liquidGlassPreview
-                        ? 'bg-sky-600 text-white'
-                        : 'bg-white border border-sky-300 text-sky-900'
-                    }`}
-                  >
-                    {liquidGlassPreview ? 'Liquid Glass プレビュー ON' : 'Liquid Glass を試す'}
-                  </button>
-                )}
+                <p className="text-xs text-sky-900 leading-relaxed">
+                  {env.isApp
+                    ? '現在iOSアプリ環境のため、Liquid Glass UI が自動で有効になっています。'
+                    : 'Liquid Glass UI は iPhone / iPad アプリ側でのみ自動で有効になります（Webブラウザからは選択・利用できません）。'}
+                </p>
               </div>
 
-              {/* Xcodeプロジェクト利用手順 */}
               <div className="rounded-2xl border border-stone-200 p-5 space-y-3 bg-stone-50">
                 <h4 className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#E63946]" />
-                  XcodeでiOSアプリとして起動・実機インストールする手順
+                  XcodeでiOSアプリとして起動・Apple Pay契約する手順
                 </h4>
                 <ol className="text-xs text-stone-700 space-y-1.5 list-decimal list-inside leading-relaxed">
                   <li>
-                    ターミナルで <code>npm run ios:sync</code>（ビルド＆Xcode同期）を実行するか、
-                    <code>ios/App/App.xcodeproj</code> を Xcode で開きます。
+                    ターミナルで <code>npm run ios:open</code> を実行（または <code>ios/App/App.xcodeproj</code> を開く）。
                   </li>
                   <li>
-                    Xcode上部の実行先で <strong>iPhoneシミュレータ</strong> または USB接続した <strong>自分のiPhone</strong> を選び、▶（Run）ボタンを押します。
+                    XcodeでiPhoneシミュレータまたは実機を選び、▶（Run）ボタンでアプリを起動します。
                   </li>
                   <li>
-                    iOSアプリ側では <strong>Liquid Glass UI</strong> と <strong>全プレミアム機能</strong> が自動で有効になります！
+                    アプリ側では自動で <strong>Liquid Glass UI</strong> になり、プラン画面から <strong> Pay で契約する</strong> 画面が開けるようになります。
                   </li>
                 </ol>
               </div>
 
-              {/* サーバー接続先URL */}
               <div className="rounded-2xl border border-stone-200 p-5 space-y-3">
                 <h4 className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <Server className="w-4 h-4 text-stone-600" />
                   iOSアプリからの接続先サーバーURL（実機テスト用）
                 </h4>
                 <p className="text-xs text-stone-500">
-                  iPhoneシミュレータでは空欄または <code>http://localhost:3001</code>、iPhone実機でテストする場合は同じWi-Fi内のMacのIP（例：<code>http://192.168.1.10:3001</code>）を入力してください。
+                  シミュレータでは <code>http://localhost:3001</code>、iPhone実機では同じWi-Fi内のMacのIP（例：<code>http://192.168.1.10:3001</code>）を入力してください。
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -482,6 +493,15 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
           )}
         </div>
       </div>
+
+      {showApplePay && (
+        <ApplePaySheet
+          planName={PLANS.app_pro.name}
+          priceText={PLANS.app_pro.priceLabel}
+          onConfirm={handleApplePayContract}
+          onClose={() => setShowApplePay(false)}
+        />
+      )}
     </div>
   );
 };

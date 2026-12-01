@@ -1,0 +1,130 @@
+import React, { useState } from 'react';
+import { X, CheckCircle2, ShieldCheck, CreditCard, ScanFace } from 'lucide-react';
+
+interface ApplePaySheetProps {
+  planName: string;
+  priceText: string;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}
+
+export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
+  planName,
+  priceText,
+  onConfirm,
+  onClose,
+}) => {
+  const [step, setStep] = useState<'ready' | 'processing' | 'done'>('ready');
+  const [error, setError] = useState('');
+
+  const handlePay = async () => {
+    setError('');
+    setStep('processing');
+    try {
+      await new Promise((r) => setTimeout(r, 900));
+      await onConfirm();
+      setStep('done');
+      setTimeout(() => {
+        onClose();
+      }, 1100);
+    } catch (e) {
+      setStep('ready');
+      setError(e instanceof Error ? e.message : 'Apple Pay 決済に失敗しました');
+    }
+  };
+
+  return (
+    <div className="no-print fixed inset-0 z-[90] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-stone-100 w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border border-white/60">
+        {/* Apple Pay ヘッダー */}
+        <div className="bg-white px-5 py-4 flex items-center justify-between border-b border-stone-200">
+          <div className="flex items-center gap-1.5 text-lg font-extrabold text-black tracking-tight">
+            <span></span>
+            <span>Pay</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center hover:bg-stone-300 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-3.5">
+          {/* 支払いカード */}
+          <div className="bg-white rounded-2xl p-3.5 flex items-center justify-between shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-7 rounded-md bg-gradient-to-br from-slate-800 to-slate-900 text-white flex items-center justify-center">
+                <CreditCard className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-stone-900">Apple Card / Visa</div>
+                <div className="text-[11px] text-stone-500">•••• 4242</div>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold text-sky-600">メインカード</span>
+          </div>
+
+          {/* 契約詳細 */}
+          <div className="bg-white rounded-2xl p-4 space-y-2 shadow-xs">
+            <div className="flex justify-between items-start gap-2 text-xs">
+              <span className="text-stone-500">プラン</span>
+              <span className="font-bold text-stone-900 text-right">{planName}</span>
+            </div>
+            <div className="flex justify-between items-start gap-2 text-xs">
+              <span className="text-stone-500">料金</span>
+              <span className="font-bold text-stone-900 text-right">{priceText}</span>
+            </div>
+            <div className="border-t border-stone-100 pt-2 flex justify-between items-center">
+              <span className="text-xs font-bold text-stone-700">お支払い合計（本日）</span>
+              <span className="text-lg font-extrabold text-stone-900">¥0（7日間無料）</span>
+            </div>
+            <p className="text-[10px] text-stone-400 leading-relaxed">
+              無料トライアル終了後に自動で ¥480/月 が請求されます。iPhoneの設定からいつでも解約できます。
+            </p>
+          </div>
+
+          {error && (
+            <div className="text-xs text-[#E63946] bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+              {error}
+            </div>
+          )}
+
+          {/* Face ID / 確定アクション */}
+          <div className="pt-2 pb-1 flex flex-col items-center gap-3">
+            {step === 'ready' && (
+              <button
+                type="button"
+                onClick={handlePay}
+                className="w-full py-3.5 rounded-2xl bg-black text-white font-bold text-base flex items-center justify-center gap-2 hover:bg-stone-900 transition shadow-md cursor-pointer"
+              >
+                <ScanFace className="w-5 h-5" />
+                <span> Pay で契約する</span>
+              </button>
+            )}
+
+            {step === 'processing' && (
+              <div className="py-3 flex flex-col items-center gap-2 text-sky-600">
+                <ScanFace className="w-10 h-10 animate-pulse" />
+                <span className="text-xs font-bold">Face ID で認証中...</span>
+              </div>
+            )}
+
+            {step === 'done' && (
+              <div className="py-3 flex flex-col items-center gap-2 text-emerald-600">
+                <CheckCircle2 className="w-10 h-10" />
+                <span className="text-sm font-extrabold">契約が完了しました！</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1 text-[10px] text-stone-400">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Apple Pay による安全なサブスクリプション契約</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

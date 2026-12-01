@@ -9,7 +9,6 @@ export interface PlanDefinition {
   description: string;
   maxDailyProblems: number;
   features: string[];
-  requiresAppForBrowserFree?: boolean;
 }
 
 export const PLANS: Record<PlanId, PlanDefinition> = {
@@ -17,8 +16,8 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     id: 'free',
     name: 'ブラウザ無料版',
     badge: 'FREE',
-    priceLabel: '¥0（ブラウザでいつでも利用可）',
-    description: 'まずはお試し！ブラウザから基本プリントと採点が使えます。',
+    priceLabel: '¥0',
+    description: 'ブラウザからは無料版（1日5問まで・基本機能）として利用できます。',
     maxDailyProblems: 5,
     features: [
       '毎日プリント（1日最大5問まで）',
@@ -29,33 +28,19 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
   },
   app_pro: {
     id: 'app_pro',
-    name: 'iOSアプリ版プレミアム',
-    badge: 'APP特典',
-    priceLabel: 'アプリ導入で自動解放（無料特典）',
-    description: 'Xcodeビルド版iOSアプリ / ホーム画面アプリを入れると全機能が解放されます！',
+    name: 'アプリ版プレミアム',
+    badge: 'Apple Pay 契約',
+    priceLabel: '月額 ¥480（7日間無料トライアル）',
+    description: 'iPhone/iPadアプリ内で Apple Pay を使って契約すると、全機能が解放されます。',
     maxDailyProblems: 1000,
-    requiresAppForBrowserFree: true,
     features: [
+      'Apple Liquid Glass UI（iOSアプリ専用デザイン）',
       '1日最大1,000問の大量問題作成',
       '手書きキャンバス入力＆赤ペンピンポイント添削',
       '赤ペン箇所タップでAI先生に即質問チャット',
       'その場類題ジェネレーター＆忘却曲線リベンジ通知',
       '月間成績表（レーダー・ミス円グラフ・予想点・画像保存）',
       '学校ノート写真連動＆3種類の先生キャラクター',
-    ],
-  },
-  family_pro: {
-    id: 'family_pro',
-    name: 'プレミアム＋（PC＆スマホ共通）',
-    badge: 'PRO',
-    priceLabel: '月額 ¥980（ファミリー共有）',
-    description: 'パソコンのブラウザでも、iPhoneアプリでも制限なしで全機能が使えます。',
-    maxDailyProblems: 1000,
-    features: [
-      'ブラウザ・iPhoneアプリの両方で全機能解放',
-      '1日最大1,000問作成＆高精度Gemini Vision採点',
-      '保護者・講師アカウント共有＆成績表PDF/画像共有',
-      '先生キャラクター切り替え＆無制限AI質問チャット',
     ],
   },
 };
@@ -87,6 +72,7 @@ export function detectAppEnvironment(): {
 
 export interface EffectiveAccess {
   tier: 'free' | 'pro';
+  isApp: boolean;
   maxDailyProblems: number;
   canUseRedPenChat: boolean;
   canUseSimilarGenerator: boolean;
@@ -99,10 +85,11 @@ export interface EffectiveAccess {
 export function getEffectiveAccess(planId: PlanId = 'free'): EffectiveAccess {
   const env = detectAppEnvironment();
 
-  // iOSネイティブアプリ（Xcode）またはホーム画面PWAならアプリ版プレミアム解放
-  if (env.isApp || planId === 'family_pro') {
+  // iOSアプリ環境かつ Apple Pay 契約済み（app_pro）の場合のみ Pro 解放
+  if (env.isApp && planId === 'app_pro') {
     return {
       tier: 'pro',
+      isApp: true,
       maxDailyProblems: 1000,
       canUseRedPenChat: true,
       canUseSimilarGenerator: true,
@@ -110,22 +97,36 @@ export function getEffectiveAccess(planId: PlanId = 'free'): EffectiveAccess {
       canUseHandwritingCanvas: true,
       canUseSchoolNotes: true,
       reasonLabel: env.isNativeIOS
-        ? 'iOSアプリ版（Xcode）でプレミアム解放中'
-        : env.isStandalonePWA
-        ? 'ホーム画面アプリ版でプレミアム解放中'
-        : 'プレミアム＋プラン有効中',
+        ? 'iOSアプリ版（Apple Pay契約中・Liquid Glass）'
+        : 'ホーム画面アプリ版（Apple Pay契約中）',
     };
   }
 
-  // 通常ブラウザは無料版
+  // アプリ内でまだ無料プランの場合
+  if (env.isApp) {
+    return {
+      tier: 'free',
+      isApp: true,
+      maxDailyProblems: 5,
+      canUseRedPenChat: false,
+      canUseSimilarGenerator: false,
+      canUseMonthlyAnalytics: false,
+      canUseHandwritingCanvas: false,
+      canUseSchoolNotes: false,
+      reasonLabel: 'iOSアプリ無料版（Apple Payでプレミアム契約可）',
+    };
+  }
+
+  // ブラウザ版は常に無料版のみ（Pro選択・Liquid Glass不可）
   return {
     tier: 'free',
+    isApp: false,
     maxDailyProblems: 5,
     canUseRedPenChat: false,
     canUseSimilarGenerator: false,
     canUseMonthlyAnalytics: false,
     canUseHandwritingCanvas: false,
     canUseSchoolNotes: false,
-    reasonLabel: 'ブラウザ無料版（アプリ版で全機能解放）',
+    reasonLabel: 'ブラウザ無料版（アプリ版で契約可能）',
   };
 }

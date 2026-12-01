@@ -51,7 +51,6 @@ export function App() {
   } | null>(null);
   const [similarTarget, setSimilarTarget] = useState<ProblemItem | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [liquidGlassPreview, setLiquidGlassPreview] = useState(false);
   const [freeBannerDismissed, setFreeBannerDismissed] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [adviceLoading, setAdviceLoading] = useState(false);
@@ -74,7 +73,8 @@ export function App() {
   }, []);
 
   const appEnv = detectAppEnvironment();
-  const isLiquidGlassActive = appEnv.isApp || liquidGlassPreview;
+  // Liquid Glass は iOS アプリ側のみ有効（ブラウザでは選択不可）
+  const isLiquidGlassActive = appEnv.isApp;
 
   useEffect(() => {
     document.body.classList.toggle('app-liquid-glass', isLiquidGlassActive);
@@ -469,8 +469,6 @@ export function App() {
         <AccountPlanModal
           user={state.user}
           access={access}
-          liquidGlassPreview={liquidGlassPreview}
-          onToggleLiquidGlassPreview={setLiquidGlassPreview}
           onClose={() => setAccountModalOpen(false)}
           onReloadState={reloadState}
           onNotify={showToast}
