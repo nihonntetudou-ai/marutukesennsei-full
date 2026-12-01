@@ -12,6 +12,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { DailyPrint, PaperSize, StudySettings } from '../types';
+import { HanamaruStamp } from './RedPenMark';
 
 interface WeeklyPrintsTabProps {
   prints: DailyPrint[];
@@ -177,29 +178,32 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
 
       {/* 採点済みサマリー */}
       {!printAllMode && selectedPrint?.status === '採点済み' && selectedPrint.gradingResults && (
-        <div className="no-print bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-              <h3 className="font-bold text-emerald-900">丸つけ先生の採点結果</h3>
-              {selectedPrint.handwritingQuality && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800 font-medium">
-                  文字：{selectedPrint.handwritingQuality}
-                </span>
-              )}
+        <div className="no-print bg-rose-50/70 border border-rose-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-2 flex-1 min-w-[240px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-[#E63946]" />
+                <h3 className="font-bold text-stone-900">丸つけ先生の赤ペン採点結果</h3>
+                {selectedPrint.handwritingQuality && (
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-white border border-rose-200 text-stone-700 font-medium">
+                    文字：{selectedPrint.handwritingQuality}
+                  </span>
+                )}
+              </div>
+              <button
+                onClick={() => onOpenGrading(selectedPrint)}
+                className="text-xs font-bold text-[#E63946] underline hover:text-rose-800 cursor-pointer"
+              >
+                赤ペン添削画面を開く
+              </button>
             </div>
-            <button
-              onClick={() => onOpenGrading(selectedPrint)}
-              className="text-xs font-semibold text-emerald-700 underline hover:text-emerald-900 cursor-pointer"
-            >
-              採点画面を開く
-            </button>
+            {(selectedPrint.marginComment || selectedPrint.overallComment) && (
+              <p className="font-handwriting text-base text-[#E63946] bg-white/90 rounded-xl p-3 border border-rose-100">
+                「{selectedPrint.marginComment || selectedPrint.overallComment}」
+              </p>
+            )}
           </div>
-          {selectedPrint.overallComment && (
-            <p className="text-sm text-emerald-900 bg-white/80 rounded-xl p-3 border border-emerald-100">
-              {selectedPrint.overallComment}
-            </p>
-          )}
+          {selectedPrint.hanamaruEarned && <HanamaruStamp size={84} />}
         </div>
       )}
 

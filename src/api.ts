@@ -1,4 +1,13 @@
-import { AppState, DailyPrint, MarkStatus, SchoolNote, StudyAdvice, StudySettings } from './types';
+import {
+  AppState,
+  DailyPrint,
+  MarkStatus,
+  MonthlyReportData,
+  ProblemItem,
+  SchoolNote,
+  StudyAdvice,
+  StudySettings,
+} from './types';
 
 const BASE = '/api';
 
@@ -97,5 +106,42 @@ export async function deleteSchoolNote(noteId: string): Promise<{ schoolNotes: S
 export async function fetchStudyAdvice(): Promise<{ advice: StudyAdvice }> {
   const res = await fetch(`${BASE}/advice`, { method: 'POST' });
   if (!res.ok) throw new Error('アドバイスの取得に失敗しました');
+  return res.json();
+}
+
+export async function fetchSimilarProblems(
+  problem: ProblemItem
+): Promise<{ source: string; problems: ProblemItem[] }> {
+  const res = await fetch(`${BASE}/problems/similar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ problem }),
+  });
+  if (!res.ok) throw new Error('類題の生成に失敗しました');
+  return res.json();
+}
+
+export async function askTeacherChat(payload: {
+  problem: ProblemItem;
+  studentAnswerRead?: string;
+  redPenComment?: string;
+  question: string;
+  history?: { role: 'user' | 'teacher'; text: string }[];
+}): Promise<{ source: string; reply: string }> {
+  const res = await fetch(`${BASE}/chat-question`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('先生への質問に失敗しました');
+  return res.json();
+}
+
+export async function fetchMonthlyReport(
+  month?: string
+): Promise<{ monthly_report: MonthlyReportData }> {
+  const q = month ? `?month=${encodeURIComponent(month)}` : '';
+  const res = await fetch(`${BASE}/monthly-report${q}`);
+  if (!res.ok) throw new Error('月間成績表の取得に失敗しました');
   return res.json();
 }

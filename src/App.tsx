@@ -22,7 +22,7 @@ import {
   updateGradeItemMark,
   updateSettings,
 } from './api';
-import { AppState, DailyPrint, MarkStatus, StudySettings, Subject } from './types';
+import { AppState, DailyPrint, MarkStatus, ProblemItem, StudySettings, Subject } from './types';
 import { WeeklyPrintsTab } from './components/WeeklyPrintsTab';
 import { GradingModal } from './components/GradingModal';
 import { WrongBookTab } from './components/WrongBookTab';
@@ -30,6 +30,8 @@ import { MonthlyReportTab } from './components/MonthlyReportTab';
 import { AdviceTab } from './components/AdviceTab';
 import { SchoolNotesTab } from './components/SchoolNotesTab';
 import { SettingsTab } from './components/SettingsTab';
+import { TeacherChatModal } from './components/TeacherChatModal';
+import { SimilarProblemModal } from './components/SimilarProblemModal';
 
 type TabKey = 'prints' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
 
@@ -37,6 +39,12 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('prints');
   const [gradingTarget, setGradingTarget] = useState<DailyPrint | null>(null);
+  const [chatTarget, setChatTarget] = useState<{
+    problem: ProblemItem;
+    studentAnswerRead?: string;
+    redPenComment?: string;
+  } | null>(null);
+  const [similarTarget, setSimilarTarget] = useState<ProblemItem | null>(null);
   const [generating, setGenerating] = useState(false);
   const [adviceLoading, setAdviceLoading] = useState(false);
   const [reminderBanner, setReminderBanner] = useState<string | null>(null);
@@ -304,14 +312,16 @@ export function App() {
             wrongBank={state.wrongBank}
             settings={state.settings}
             onResolve={handleResolveWrong}
+            onOpenSimilar={(p) => setSimilarTarget(p)}
+            onOpenChat={(ctx) => setChatTarget(ctx)}
           />
         )}
 
         {activeTab === 'report' && (
           <MonthlyReportTab
-            prints={state.weeklyPrints}
-            wrongBank={state.wrongBank}
             settings={state.settings}
+            onGoToReviewPrint={() => setActiveTab('wrong')}
+            onNotify={showToast}
           />
         )}
 
@@ -345,9 +355,29 @@ export function App() {
         <GradingModal
           print={gradingTarget}
           hasApiKey={Boolean(state.settings.geminiApiKey)}
+          persona={state.settings.teacherPersona || 'gentle'}
           onClose={() => setGradingTarget(null)}
           onSubmitGrade={handleSubmitGrade}
           onOverrideMark={handleOverrideMark}
+          onOpenChat={(ctx) => setChatTarget(ctx)}
+          onOpenSimilar={(p) => setSimilarTarget(p)}
+        />
+      )}
+
+      {chatTarget && (
+        <TeacherChatModal
+          problem={chatTarget.problem}
+          studentAnswerRead={chatTarget.studentAnswerRead}
+          redPenComment={chatTarget.redPenComment}
+          persona={state.settings.teacherPersona || 'gentle'}
+          onClose={() => setChatTarget(null)}
+        />
+      )}
+
+      {similarTarget && (
+        <SimilarProblemModal
+          baseProblem={similarTarget}
+          onClose={() => setSimilarTarget(null)}
         />
       )}
 

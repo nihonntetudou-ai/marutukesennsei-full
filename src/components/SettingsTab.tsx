@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
-import { Save, Bell, Sparkles, KeyRound, GraduationCap, CheckCircle2, FileText, Smartphone } from 'lucide-react';
-import { Difficulty, GradeLevel, PaperSize, StudySettings, Subject } from '../types';
+import { Save, Bell, Sparkles, KeyRound, GraduationCap, CheckCircle2, FileText, Smartphone, UserCheck } from 'lucide-react';
+import { Difficulty, GradeLevel, PaperSize, StudySettings, Subject, TeacherPersona } from '../types';
+
+const PERSONAS: { value: TeacherPersona; label: string; sample: string }[] = [
+  { value: 'gentle', label: '褒めて伸ばす優しい先生', sample: '「よく頑張りました！次はここだけ直そうね」' },
+  { value: 'cool', label: '簡潔で論理的なクール先生', sample: '「原因は移項の符号ミス。1行ずつ整理しよう」' },
+  { value: 'passionate', label: '熱血応援タイプの先生', sample: '「いいぞ！その気合いだ！次は絶対満点だ！」' },
+];
 
 interface SettingsTabProps {
   settings: StudySettings;
@@ -140,6 +146,37 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     {d}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* 先生のキャラクター切り替え */}
+            <div>
+              <label className="block text-xs font-bold text-stone-700 mb-1.5 flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-[#E63946]" />
+                丸つけ先生のキャラクター（採点・チャット・成績表の口調）
+              </label>
+              <div className="space-y-2">
+                {PERSONAS.map((p) => {
+                  const active = (form.teacherPersona || 'gentle') === p.value;
+                  return (
+                    <button
+                      type="button"
+                      key={p.value}
+                      onClick={() => setForm({ ...form, teacherPersona: p.value })}
+                      className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                        active
+                          ? 'bg-rose-50 border-[#E63946] text-stone-900'
+                          : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold flex items-center justify-between">
+                        <span>{p.label}</span>
+                        {active && <span className="text-[10px] text-[#E63946]">選択中</span>}
+                      </div>
+                      <div className="text-[11px] text-stone-500 mt-0.5">{p.sample}</div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

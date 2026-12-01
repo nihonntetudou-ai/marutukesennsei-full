@@ -8,6 +8,51 @@
   .font-maru {
     font-family: "Zen Maru Gothic", "Noto Sans JP", sans-serif;
   }
+
+  .font-handwriting {
+    font-family: "Klee One", "Zen Maru Gothic", cursive, sans-serif;
+  }
+}
+
+/* 赤ペン描画アニメーション */
+@keyframes redPenDraw {
+  from {
+    stroke-dashoffset: var(--dash-len, 300);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes hanamaruBounce {
+  0% {
+    transform: scale(0.6) rotate(-8deg);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.08) rotate(3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-2deg);
+    opacity: 1;
+  }
+}
+
+.red-pen-stroke {
+  stroke-dasharray: var(--dash-len, 300);
+  stroke-dashoffset: var(--dash-len, 300);
+  animation: redPenDraw 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.red-pen-stroke-delay {
+  stroke-dasharray: var(--dash-len, 300);
+  stroke-dashoffset: var(--dash-len, 300);
+  animation: redPenDraw 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.28s forwards;
+}
+
+.hanamaru-badge {
+  animation: hanamaruBounce 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* ============================================================
@@ -20,9 +65,7 @@
 .paper-b4 { --paper-w: 257mm; --paper-h: 364mm; }
 
 @media print {
-  /* デフォルトは A4 — JS で body にクラスを付けて切り替える */
   @page { size: A4 portrait; margin: 10mm 12mm; }
-  body.paper-b5 @page { size: B5 portrait; margin: 8mm 10mm; }
 
   body {
     background: white !important;

@@ -6,7 +6,10 @@ import { fileURLToPath } from 'url';
 import { buildWeeklyProblems } from './akitaCurriculum.js';
 import {
   analyzeSchoolNote,
+  answerQuestionInContext,
+  buildMonthlyReport,
   generatePersonalizedAdvice,
+  generateSimilarProblems,
   generateWeeklyPrints,
   gradeUploadedPrint,
 } from './geminiService.js';
@@ -36,6 +39,7 @@ const DEFAULT_SETTINGS = {
   paperSize: 'A4',
   schoolName: '',
   className: '',
+  teacherPersona: 'gentle',
 };
 
 function loadDb() {
@@ -133,6 +137,9 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   }
   print.handwritingQuality = grading.handwritingQuality;
   print.overallComment = grading.overallComment;
+  print.marginComment = grading.marginComment;
+  print.hanamaruEarned = grading.hanamaruEarned;
+  print.redPenAnnotations = grading.redPenAnnotations || [];
   print.gradingResults = grading.results;
 
   // ×と△の問題をwrongBank（週間まちがい問題集）へ登録
@@ -147,6 +154,9 @@ app.post('/api/prints/:id/grade', async (req, res) => {
         existing.mark = r.mark;
         existing.reason = r.reason;
         existing.isHandwritingIssue = r.isHandwritingIssue;
+        existing.mistakeTag = r.mistakeTag;
+        existing.redPenTip = r.redPenTip;
+        if (imageDataUrl) existing.studentImageDataUrl = imageDataUrl;
         existing.resolved = false;
       } else {
         db.wrongBank.unshift({
@@ -154,9 +164,13 @@ app.post('/api/prints/:id/grade', async (req, res) => {
           problem: prob,
           originalPrintId: print.id,
           originalDate: print.dateStr,
+          createdAt: new Date().toISOString(),
           mark: r.mark,
           reason: r.reason,
           isHandwritingIssue: r.isHandwritingIssue,
+          mistakeTag: r.mistakeTag,
+          redPenTip: r.redPenTip,
+          studentImageDataUrl: imageDataUrl,
           reviewedCount: 0,
           resolved: false,
         });
@@ -270,6 +284,38 @@ app.post('/api/advice', async (_req, res) => {
   db.lastAdvice = advice;
   saveDb(db);
   res.json({ advice });
+});
+
+app.post('/api/problems/similar', async (req, res) => {
+  const db = loadDb();
+  const { problem } = req.body || {};
+  if (!problem) return res.status(400).json({ error: 'problem is required' });
+  const result = await generateSimilarProblems({ problem, settings: db.settings });
+  res.json(result);
+});
+
+app.post('/api/chat-question', async (req, res) => {
+  const db = loadDb();
+  const { problem, studentAnswerRead, redPenComment, question, history } = req.body || {};
+  if (!problem || !question) {
+    return res.status(400).json({ error: 'problem and question are required' });
+  }
+  const result = await answerQuestionInContext({
+    problem,
+    studentAnswerRead,
+    redPenComment,
+    question,
+    history,
+    settings: db.settings,
+  });
+  res.json(result);
+});
+
+app.get('/api/monthly-report', async (req, res) => {
+  const db = loadDb();
+  const targetMonth = typeof req.query.month === 'string' ? req.query.month : undefined;
+  const report = await buildMonthlyReport({ db, targetMonth });
+  res.json({ monthly_report: report });
 });
 
 const distDir = path.join(ROOT_DIR, 'dist');

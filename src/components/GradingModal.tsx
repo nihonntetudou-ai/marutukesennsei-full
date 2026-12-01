@@ -1,16 +1,36 @@
-import React, { useState } from 'react';
-import { X, Upload, Camera, Sparkles, AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react';
-import { DailyPrint, MarkStatus } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Upload,
+  Camera,
+  Sparkles,
+  AlertTriangle,
+  PenTool,
+  Eraser,
+  RotateCcw,
+  MessageCircle,
+  BookOpenCheck,
+  Tag,
+} from 'lucide-react';
+import { DailyPrint, MarkStatus, ProblemItem, TeacherPersona } from '../types';
+import { HanamaruStamp, RedPenMark } from './RedPenMark';
 
 interface GradingModalProps {
   print: DailyPrint;
   hasApiKey: boolean;
+  persona: TeacherPersona;
   onClose: () => void;
   onSubmitGrade: (
     printId: string,
     payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
   ) => Promise<void>;
   onOverrideMark: (printId: string, problemId: string, mark: MarkStatus) => Promise<void>;
+  onOpenChat: (ctx: {
+    problem: ProblemItem;
+    studentAnswerRead?: string;
+    redPenComment?: string;
+  }) => void;
+  onOpenSimilar: (problem: ProblemItem) => void;
 }
 
 export const GradingModal: React.FC<GradingModalProps> = ({
@@ -19,10 +39,83 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   onClose,
   onSubmitGrade,
   onOverrideMark,
+  onOpenChat,
+  onOpenSimilar,
 }) => {
+  const [inputMode, setInputMode] = useState<'upload' | 'canvas'>('upload');
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(print.uploadedImageDataUrl);
   const [simulatedQuality, setSimulatedQuality] = useState<'auto' | 'messy'>('auto');
   const [loading, setLoading] = useState(false);
+
+  // 手書きキャンバス用 state
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
+  const [hasDrawn, setHasDrawn] = useState(false);
+
+  const initCanvas = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // ノート風の薄い罫線
+    ctx.strokeStyle = '#e7e5e4';
+    ctx.lineWidth = 1;
+    for (let y = 36; y < canvas.height; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.stroke();
+    }
+    setHasDrawn(false);
+  };
+
+  useEffect(() => {
+    if (inputMode === 'canvas') {
+      setTimeout(initCanvas, 30);
+    }
+  }, [inputMode]);
+
+  const getPointerPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.setPointerCapture(e.pointerId);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const pos = getPointerPos(e);
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = tool === 'eraser' ? '#ffffff' : '#1c1917';
+    ctx.lineWidth = tool === 'eraser' ? 18 : 3;
+    setIsDrawing(true);
+    setHasDrawn(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawing || !canvasRef.current) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (!ctx) return;
+    const pos = getPointerPos(e);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+  };
+
+  const handlePointerUp = () => {
+    setIsDrawing(false);
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -39,7 +132,12 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const handleRunGrade = async () => {
     setLoading(true);
     try {
-      await onSubmitGrade(print.id, { imageDataUrl, simulatedQuality });
+      let finalImage = imageDataUrl;
+      if (inputMode === 'canvas' && canvasRef.current && hasDrawn) {
+        finalImage = canvasRef.current.toDataURL('image/png');
+        setImageDataUrl(finalImage);
+      }
+      await onSubmitGrade(print.id, { imageDataUrl: finalImage, simulatedQuality });
     } finally {
       setLoading(false);
     }
@@ -47,16 +145,16 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
   return (
     <div className="no-print fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-stone-200">
+      <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-stone-200">
         {/* ヘッダー */}
-        <div className="sticky top-0 bg-white border-b border-stone-200 px-6 py-4 flex items-center justify-between z-10">
+        <div className="sticky top-0 bg-white border-b border-stone-200 px-6 py-4 flex items-center justify-between z-20">
           <div>
             <h3 className="text-lg font-bold text-stone-900 font-maru flex items-center gap-2">
-              <Camera className="w-5 h-5 text-emerald-600" />
-              プリント画像を読み込んで採点：{print.title}
+              <Camera className="w-5 h-5 text-[#E63946]" />
+              赤ペン先生AI採点：{print.title}
             </h3>
             <p className="text-xs text-stone-500 mt-0.5">
-              印刷して解いたプリントの写真・スキャン画像をアップロードしてください
+              カメラ写真・画像アップロード、または直接手書き入力して赤ペン添削を受けられます
             </p>
           </div>
           <button
@@ -72,56 +170,157 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="text-sm text-amber-900">
-              <p className="font-bold">丸つけ先生の採点ルール（○ / △ / ×）</p>
+              <p className="font-bold">丸つけ先生の赤ペン判定（○ / △ / ×）</p>
               <p className="text-xs mt-1 leading-relaxed">
-                正解でも<strong>「文字が汚い」「薄くて読み込めない」「数字や漢字が判別しにくい」</strong>場合は、入試本番での減点を防ぐため<strong>「△（三角）」</strong>として採点し、週1回のまちがい直し問題集に登録されます。
+                単位の書き忘れ・スペル1文字ミス・文字が汚くて読みにくい場合は<strong>「△（惜しい）」</strong>として赤ペンでピンポイント指摘します。間違えた箇所をタップするとAI先生にそのまま質問できます！
               </p>
             </div>
           </div>
 
-          {/* 画像アップロードエリア */}
-          <div className="grid md:grid-cols-2 gap-5">
-            <label className="border-2 border-dashed border-stone-300 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/30 transition min-h-[220px]">
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              {imageDataUrl ? (
-                <div className="space-y-2 w-full">
-                  <img
-                    src={imageDataUrl}
-                    alt="解答プリント"
-                    className="max-h-52 mx-auto rounded-lg border border-stone-200 object-contain"
-                  />
-                  <p className="text-xs text-emerald-700 font-semibold">
-                    別の画像を選び直す場合はクリック
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Upload className="w-10 h-10 text-stone-400 mx-auto" />
-                  <p className="text-sm font-semibold text-stone-700">
-                    ここをクリックしてプリント写真を選択
-                  </p>
-                  <p className="text-xs text-stone-400">
-                    JPG / PNG / スマホ撮影写真に対応
-                  </p>
-                </div>
-              )}
-            </label>
+          {/* 入力モード切替 */}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setInputMode('upload')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                inputMode === 'upload'
+                  ? 'bg-stone-800 text-white border-stone-800'
+                  : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              <Upload className="w-4 h-4" />
+              写真・画像をアップロード
+            </button>
+            <button
+              type="button"
+              onClick={() => setInputMode('canvas')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                inputMode === 'canvas'
+                  ? 'bg-stone-800 text-white border-stone-800'
+                  : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              <PenTool className="w-4 h-4" />
+              画面に直接手書きする（タブレット対応）
+            </button>
+          </div>
 
+          {/* 画像アップロード or 手書きキャンバス */}
+          <div className="grid md:grid-cols-2 gap-5">
+            {inputMode === 'upload' ? (
+              <div className="space-y-2">
+                {imageDataUrl ? (
+                  <div className="relative rounded-2xl border border-stone-200 bg-stone-50 p-3 overflow-hidden">
+                    <div className="relative inline-block w-full">
+                      <img
+                        src={imageDataUrl}
+                        alt="解答プリント"
+                        className="w-full max-h-72 mx-auto rounded-lg object-contain"
+                      />
+                      {/* 赤ペンピンポイント添削オーバーレイ */}
+                      {(print.redPenAnnotations || []).map((pin) => {
+                        const prob = print.problems.find((p) => p.id === pin.problemId) || print.problems[0];
+                        return (
+                          <button
+                            key={pin.id}
+                            type="button"
+                            onClick={() =>
+                              prob &&
+                              onOpenChat({
+                                problem: prob,
+                                redPenComment: pin.comment,
+                              })
+                            }
+                            style={{ left: `${pin.xPercent}%`, top: `${pin.yPercent}%` }}
+                            className="absolute -translate-x-1/2 -translate-y-1/2 group cursor-pointer"
+                            title="タップして先生に質問"
+                          >
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#E63946] text-white text-[11px] font-handwriting font-bold shadow-md ring-2 ring-white group-hover:scale-105 transition">
+                              ✎ {pin.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label className="mt-2 block text-center text-xs text-emerald-700 font-semibold cursor-pointer hover:underline">
+                      <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                      別の写真を選び直す
+                    </label>
+                  </div>
+                ) : (
+                  <label className="border-2 border-dashed border-stone-300 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#E63946] hover:bg-rose-50/20 transition min-h-[240px]">
+                    <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                    <Upload className="w-10 h-10 text-stone-400 mb-2" />
+                    <p className="text-sm font-semibold text-stone-700">
+                      ここをクリックしてプリント写真を選択
+                    </p>
+                    <p className="text-xs text-stone-400 mt-1">
+                      iPhone・スマホカメラ撮影 / JPG / PNG 対応
+                    </p>
+                  </label>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between bg-stone-100 px-3 py-1.5 rounded-xl">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setTool('pen')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        tool === 'pen' ? 'bg-stone-800 text-white' : 'text-stone-600'
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      黒ペン
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTool('eraser')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        tool === 'eraser' ? 'bg-stone-800 text-white' : 'text-stone-600'
+                      }`}
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                      消しゴム
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={initCanvas}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-stone-900 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    消す
+                  </button>
+                </div>
+                <canvas
+                  ref={canvasRef}
+                  width={560}
+                  height={320}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerUp}
+                  className="w-full rounded-2xl border-2 border-stone-300 bg-white touch-none cursor-crosshair shadow-inner"
+                />
+                <p className="text-[11px] text-stone-500">
+                  ※ 途中式や答えをマウス・指・Apple Pencilで書いてそのまま採点できます
+                </p>
+              </div>
+            )}
+
+            {/* AI自動採点パネル */}
             <div className="flex flex-col justify-between bg-stone-50 rounded-2xl p-5 border border-stone-200 space-y-4">
               <div className="space-y-3">
                 <h4 className="font-bold text-stone-800 text-sm flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-rose-500" />
-                  AI自動採点オプション
+                  <Sparkles className="w-4 h-4 text-[#E63946]" />
+                  AI赤ペン採点コントロール
                 </h4>
                 {!hasApiKey ? (
                   <div className="space-y-2">
                     <p className="text-xs text-stone-600 leading-relaxed">
-                      現在「ローカル体験モード」です（設定画面でGemini APIキーを入力すると、実際の写真文字をAIが直接読み取って採点します）。
+                      現在「ローカル体験モード」です（設定でGemini APIキーを入力すると、手書き文字をAI Visionが直接読み取ります）。
                     </p>
                     <div className="space-y-1.5 pt-1">
                       <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
@@ -130,7 +329,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           checked={simulatedQuality === 'auto'}
                           onChange={() => setSimulatedQuality('auto')}
                         />
-                        標準採点（通常の手書き品質として採点）
+                        標準採点（途中式・△ミス分析つき）
                       </label>
                       <label className="flex items-center gap-2 text-xs font-medium text-amber-800 cursor-pointer">
                         <input
@@ -138,13 +337,13 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           checked={simulatedQuality === 'messy'}
                           onChange={() => setSimulatedQuality('messy')}
                         />
-                        「文字が汚い・読み込めない」場合の △ 判定をテスト
+                        「文字が汚い・読みにくい」△判定テスト
                       </label>
                     </div>
                   </div>
                 ) : (
                   <p className="text-xs text-emerald-700 leading-relaxed">
-                    Gemini Vision AIが有効です。アップロードされた写真の手書き文字を1問ずつ読み取り、○ / △ / × で採点します。
+                    Gemini Vision AIが有効です。写真や手書きキャンバスの途中式まで読み取って赤ペン添削します。
                   </p>
                 )}
               </div>
@@ -152,28 +351,32 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               <button
                 onClick={handleRunGrade}
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 disabled:opacity-50 transition shadow-sm cursor-pointer"
+                className="w-full py-3 rounded-xl bg-[#E63946] text-white font-bold text-sm hover:bg-rose-700 disabled:opacity-50 transition shadow-sm cursor-pointer"
               >
-                {loading ? 'AIが丸つけ中...' : 'このプリントを採点する'}
+                {loading ? '赤ペンで丸つけ中...' : '赤ペンで採点する'}
               </button>
             </div>
           </div>
 
-          {/* 採点結果リスト */}
+          {/* 採点結果＋花まる＋余白手書きコメント */}
           {print.gradingResults && print.gradingResults.length > 0 && (
-            <div className="space-y-3 pt-2 border-t border-stone-200">
-              <div className="flex items-center justify-between">
-                <h4 className="font-bold text-stone-900 flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                  採点結果（先生・保護者による ○ / △ / × の微調整も可能）
-                </h4>
-                {print.handwritingQuality && (
-                  <span className="text-xs px-3 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
-                    文字の判定：{print.handwritingQuality}
-                  </span>
-                )}
+            <div className="space-y-4 pt-4 border-t border-stone-200">
+              <div className="flex flex-wrap items-center justify-between gap-4 bg-rose-50/70 border border-rose-200 rounded-2xl p-4">
+                <div className="space-y-1 flex-1 min-w-[220px]">
+                  <div className="text-xs font-bold text-[#E63946]">プリント余白・先生の一言</div>
+                  <p className="font-handwriting text-lg text-[#E63946] leading-snug">
+                    「{print.marginComment || print.overallComment}」
+                  </p>
+                  {print.handwritingQuality && (
+                    <span className="inline-block text-[11px] px-2.5 py-0.5 rounded-full bg-white border border-rose-200 text-stone-700 font-semibold">
+                      文字のていねいさ：{print.handwritingQuality}
+                    </span>
+                  )}
+                </div>
+                {print.hanamaruEarned && <HanamaruStamp size={92} />}
               </div>
 
+              {/* 1問ごとの赤ペン結果 */}
               <div className="space-y-3">
                 {print.problems.map((prob, idx) => {
                   const res = print.gradingResults?.find((r) => r.problemId === prob.id);
@@ -181,11 +384,22 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                   return (
                     <div
                       key={prob.id}
-                      className="rounded-xl border border-stone-200 p-4 bg-white space-y-2"
+                      className="rounded-xl border border-stone-200 p-4 bg-white space-y-2.5"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-semibold text-sm text-stone-800">
-                          問{idx + 1} [{prob.subject}] {prob.unit}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <RedPenMark mark={res.mark} size={42} />
+                          <div>
+                            <div className="font-bold text-sm text-stone-900">
+                              問{idx + 1} [{prob.subject}] {prob.unit}
+                            </div>
+                            {res.mistakeTag && res.mark !== '○' && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
+                                <Tag className="w-3 h-3" />
+                                {res.mistakeTag}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-1.5">
@@ -196,10 +410,10 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                               className={`w-9 h-9 rounded-lg font-extrabold text-base border transition cursor-pointer ${
                                 res.mark === m
                                   ? m === '○'
-                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    ? 'bg-[#E63946] text-white border-[#E63946]'
                                     : m === '△'
                                     ? 'bg-amber-500 text-white border-amber-500'
-                                    : 'bg-rose-600 text-white border-rose-600'
+                                    : 'bg-stone-800 text-white border-stone-800'
                                   : 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-stone-100'
                               }`}
                             >
@@ -209,18 +423,43 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-xs text-stone-600 bg-stone-50 rounded-lg p-2.5 space-y-1">
+                      <div className="text-xs text-stone-700 bg-stone-50 rounded-xl p-3 space-y-1.5">
                         <div>
                           <span className="font-semibold">読み取った解答：</span>
                           {res.studentAnswerRead}
                         </div>
-                        <div className="flex items-start gap-1">
-                          <HelpCircle className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
-                          <span>
-                            <span className="font-semibold">丸つけ先生コメント：</span>
-                            {res.reason}
-                          </span>
+                        <div className="font-handwriting text-sm text-[#E63946]">
+                          ✎ 赤ペン添削：{res.redPenTip || res.reason}
                         </div>
+                        <div className="text-stone-600">{res.reason}</div>
+                      </div>
+
+                      {/* 赤ペンタップ即質問 & その場類題ジェネレーター */}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenChat({
+                              problem: prob,
+                              studentAnswerRead: res.studentAnswerRead,
+                              redPenComment: res.redPenTip || res.reason,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-[#E63946] border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          この赤ペン箇所について先生に質問
+                        </button>
+                        {res.mark !== '○' && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSimilar(prob)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 cursor-pointer"
+                          >
+                            <BookOpenCheck className="w-3.5 h-3.5" />
+                            その場で類題を解く
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

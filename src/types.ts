@@ -3,6 +3,12 @@ export type Difficulty = '基礎' | '標準' | '応用';
 export type Subject = '国語' | '算数・数学' | '英語' | '理科' | '社会';
 export type MarkStatus = '○' | '△' | '×';
 export type PaperSize = 'A4' | 'B5' | 'B4';
+export type TeacherPersona = 'gentle' | 'cool' | 'passionate';
+export type MistakeTag =
+  | '計算ミス'
+  | '単位・ケアレスミス'
+  | '読み落とし'
+  | '知識・理解不足';
 
 export interface ProblemItem {
   id: string;
@@ -19,12 +25,24 @@ export interface ProblemItem {
   sourceNoteId?: string;
 }
 
+export interface RedPenAnnotation {
+  id: string;
+  problemId?: string;
+  xPercent: number;
+  yPercent: number;
+  label: string;
+  comment: string;
+  type: 'circle' | 'underline' | 'pin';
+}
+
 export interface GradingResultItem {
   problemId: string;
   mark: MarkStatus;
   studentAnswerRead: string;
   reason: string;
   isHandwritingIssue: boolean;
+  mistakeTag?: MistakeTag;
+  redPenTip?: string;
 }
 
 export interface DailyPrint {
@@ -42,6 +60,9 @@ export interface DailyPrint {
   gradingResults?: GradingResultItem[];
   handwritingQuality?: 'きれい' | 'ふつう' | '汚い・読みにくい';
   overallComment?: string;
+  marginComment?: string;
+  hanamaruEarned?: boolean;
+  redPenAnnotations?: RedPenAnnotation[];
 }
 
 export interface WrongProblemRecord {
@@ -49,9 +70,13 @@ export interface WrongProblemRecord {
   problem: ProblemItem;
   originalPrintId: string;
   originalDate: string;
+  createdAt?: string;
   mark: '△' | '×';
   reason: string;
   isHandwritingIssue: boolean;
+  mistakeTag?: MistakeTag;
+  redPenTip?: string;
+  studentImageDataUrl?: string;
   reviewedCount: number;
   resolved: boolean;
 }
@@ -82,6 +107,7 @@ export interface StudySettings {
   paperSize: PaperSize;
   schoolName: string;
   className: string;
+  teacherPersona: TeacherPersona;
 }
 
 export interface StudyAdvice {
@@ -91,6 +117,45 @@ export interface StudyAdvice {
   akitaExamStrategy: string[];
   personalizedTips: string[];
   weakPointFocus: string;
+}
+
+export interface MonthlyReportData {
+  target_month: string;
+  teacher_persona: TeacherPersona;
+  summary: {
+    study_days: number;
+    total_questions: number;
+    accuracy_rate: number;
+    diff_from_last_month: string;
+    hanamaru_count: number;
+  };
+  subject_scores: {
+    math: number;
+    english: number;
+    japanese: number;
+    science: number;
+    social: number;
+  };
+  mistake_breakdown: {
+    calculation_error: number;
+    careless_unit_spelling: number;
+    misreading: number;
+    knowledge_gap: number;
+  };
+  predicted_score: {
+    current: number;
+    potential_without_careless: number;
+  };
+  weak_topics: {
+    subject: string;
+    topic: string;
+    accuracy: number;
+  }[];
+  weekly_trend: {
+    label: string;
+    accuracy: number;
+  }[];
+  teacher_comment: string;
 }
 
 export interface AppState {

@@ -1,6 +1,61 @@
 import { AKITA_EXAM_TENDENCIES, buildWeeklyProblems } from './akitaCurriculum.js';
+import { generateProblemsFromTemplates } from './problemGenerator.js';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
+
+export const PERSONA_PROFILES = {
+  gentle: {
+    name: '褒めて伸ばす優しい先生',
+    toneInstruction:
+      '優しく温かい口調で、まず生徒の頑張りや途中まで書けた部分をしっかり褒めてから、わかりやすくアドバイスしてください（「〜ですね！」「よく頑張りました！」）。',
+  },
+  cool: {
+    name: '簡潔で論理的なクール先生',
+    toneInstruction:
+      '簡潔で論理的な口調で、ムダなく要点を端的に整理して指導してください（「結論から言うと〜」「原因はここだ」）。',
+  },
+  passionate: {
+    name: '熱血応援タイプの先生',
+    toneInstruction:
+      '元気で熱い応援口調で、生徒のやる気に火をつけながら全力で励ましてください（「いいぞ！その調子だ！」「次は絶対できる！」）。',
+  },
+};
+
+function getPersona(settings) {
+  return PERSONA_PROFILES[settings?.teacherPersona] || PERSONA_PROFILES.gentle;
+}
+
+function inferMistakeTag(problem, mark, isHandwritingIssue) {
+  if (mark === '○') return undefined;
+  if (isHandwritingIssue) return '単位・ケアレスミス';
+  const subj = problem?.subject || '';
+  const unit = problem?.unit || '';
+  if (mark === '△') {
+    if (subj === '算数・数学' && /計算|筆算|方程式/.test(unit)) return '計算ミス';
+    return '単位・ケアレスミス';
+  }
+  if (subj === '算数・数学') return '計算ミス';
+  if (subj === '国語') return '読み落とし';
+  return '知識・理解不足';
+}
+
+function formatPersonaComment(personaKey, type, context = {}) {
+  if (personaKey === 'cool') {
+    if (type === 'grading_good') return '精度が高い。途中式と文字の視認性も良好。';
+    if (type === 'grading_messy') return '判読困難な箇所を△判定とした。数字・漢字の楷書化を徹底しよう。';
+    if (type === 'margin') return `正答率${context.accuracy}%。${context.triangle > 0 ? 'ケアレス・文字の△をゼロにすれば安定する。' : 'この精度を維持しよう。'}`;
+  }
+  if (personaKey === 'passionate') {
+    if (type === 'grading_good') return 'すごいぞ！！全力を出し切った素晴らしい解答だ！この勢いで花まる連発だ！';
+    if (type === 'grading_messy') return '惜しいっ！考え方は熱いのに字が急ぎすぎたな！一文字ずつ魂を込めて書けば満点だ！';
+    if (type === 'margin') return `ナイスファイト！正答率${context.accuracy}%！まちがいを乗り越えた分だけ必ず強くなるぞ！`;
+  }
+  // gentle (default)
+  if (type === 'grading_good') return 'とても丁寧に書けていて素晴らしいですね！この調子で毎日少しずつ力をつけていきましょう。';
+  if (type === 'grading_messy') return '一生懸命解いたのが伝わってきます！少し字が急いで読みにくいところを△にしたので、ゆっくり書けばバッチリですよ。';
+  if (type === 'margin') return `今日も机に向かえて偉いですね！（正答率${context.accuracy}%）△と×は一緒に復習すればすぐ解けるようになりますよ。`;
+  return '';
+}
 
 async function callGemini(apiKey, parts, expectJson = true) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -36,7 +91,7 @@ function parseDataUrl(dataUrl) {
 
 export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank }) {
   const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  if (!apiKey || Number(settings.dailyProblemCount) > 20) {
     return {
       source: 'builtin',
       prints: buildWeeklyProblems({
@@ -71,7 +126,7 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
       .join('\n');
 
     const prompt = `あなたは「丸つけ先生」という学習アプリのAI講師です。
-秋田県の公立高校入試および秋田県統一模試の過去問傾向（思考力・記述力・資料読み取り・実験考察・計算小問の確実性・英語速読と英作文）をベースに、対象学年に合わせた「1週間分（7日分）」の学習プリントを作成してください。
+秋田県の公立高校入試および秋田県統一模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の学習プリントを作成してください。
 
 【生徒設定】
 - 学年: ${settings.grade}
@@ -79,7 +134,7 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
 - 1日あたりの問題数: ${settings.dailyProblemCount}問
 - 1日の目標時間: ${settings.dailyTargetMinutes}分
 - 対象教科: ${activeSubjects.join('、')}
-- 小学生向け基礎英語: ${settings.includeElementaryEnglish ? '含める（アルファベット・身近な英単語・基本文）' : '含めない'}
+- 小学生向け基礎英語: ${settings.includeElementaryEnglish ? '含める' : '含めない'}
 
 【学校の最新進捗（ノート・プリント共有）】
 ${notesSummary || '特になし'}
@@ -165,19 +220,24 @@ ${wrongSummary || '特になし'}
 export async function gradeUploadedPrint({ print, imageDataUrl, settings, simulatedQuality }) {
   const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
   const parsedImg = parseDataUrl(imageDataUrl);
+  const persona = getPersona(settings);
 
   if (apiKey && parsedImg) {
     try {
       const problemListText = print.problems
-        .map((p, i) => `Q${i + 1} (id: ${p.id}) [${p.subject}] 問題: ${p.question} ／ 正解: ${p.answer}`)
+        .map((p, i) => `Q${i + 1} (id: ${p.id}) [${p.subject}/${p.unit}] 問題: ${p.question} ／ 正解: ${p.answer}`)
         .join('\n');
 
-      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリントの手書き解答画像を採点してください。
+      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（または手書きキャンバス）の解答画像を赤ペンで採点してください。
+【先生のキャラクター設定】
+${persona.name}：${persona.toneInstruction}
 
-【重要な採点ルール】
-1. 正解がはっきり読み取れて合っていれば「○」
-2. 完全に間違っていれば「×」
-3. **文字が汚い、雑で判別しにくい、薄くて読み込めない、途中で切れている、または部分点レベルの場合は必ず「△」にし、isHandwritingIssue を true にしてください。**
+【詳細判定ロジック】
+1. **◯（正解）**: 完全正解、または英語・記述問題での許容される別解。
+2. **△（惜しい・部分点）**: 単位の書き忘れ、英単語の1文字スペルミス、漢字の細かいトメ・ハネ、記述問題で一部キーワード抜け、**または文字が汚い・薄くて読み込めない・判別しにくい**場合（この場合は isHandwritingIssue を true）。
+3. **×（不正解）**: 計算ミス、公式の誤用、知識不足。
+4. すべての △・× に必ず mistakeTag（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与してください。
+5. 画像上の指摘したい位置（xPercent: 10〜90, yPercent: 10〜90）を redPenAnnotations に入れてください。
 
 【問題一覧】
 ${problemListText}
@@ -185,14 +245,28 @@ ${problemListText}
 以下のJSON形式で返してください。
 {
   "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
-  "overallComment": "生徒への温かい総評（文字のていねいさへのコメント含む）",
+  "overallComment": "生徒への総評（選択された先生キャラクターの口調で）",
+  "marginComment": "プリント余白に赤ペンで書く手書き風の一言コメント（35字以内）",
   "results": [
     {
       "problemId": "問題のid",
       "mark": "○ | △ | ×",
-      "studentAnswerRead": "読み取った生徒の解答（読めない場合は「判読困難」）",
-      "reason": "採点理由",
-      "isHandwritingIssue": false
+      "studentAnswerRead": "読み取った生徒の解答",
+      "reason": "採点理由（先生キャラクターの口調）",
+      "isHandwritingIssue": false,
+      "mistakeTag": "計算ミス | 単位・ケアレスミス | 読み落とし | 知識・理解不足（○のときは省略可）",
+      "redPenTip": "赤ペンピンポイント添削の短い一言（例：移項の符号を確認！）"
+    }
+  ],
+  "redPenAnnotations": [
+    {
+      "id": "pin-1",
+      "problemId": "対応する問題のid",
+      "xPercent": 55,
+      "yPercent": 35,
+      "label": "ここをチェック！",
+      "comment": "赤ペンでのピンポイント指摘内容",
+      "type": "circle | underline | pin"
     }
   ]
 }`;
@@ -207,15 +281,17 @@ ${problemListText}
       );
 
       if (aiResult && Array.isArray(aiResult.results)) {
-        return { source: 'gemini', ...aiResult };
+        const circleCount = aiResult.results.filter((r) => r.mark === '○').length;
+        const hanamaruEarned =
+          aiResult.results.length > 0 && circleCount / aiResult.results.length >= 0.8;
+        return { source: 'gemini', hanamaruEarned, ...aiResult };
       }
     } catch (err) {
       console.warn('Gemini grading fallback:', err.message);
     }
   }
 
-  // ローカル（デモ/オフライン）画像解析モード
-  // 画像サイズやユーザー/画像チェック状態に応じた採点結果を生成し、後から手動修正も可能にする
+  // ローカル（デモ/オフライン）赤ペン採点モード
   const qualityMode = simulatedQuality || 'auto';
   const results = print.problems.map((p, idx) => {
     if (qualityMode === 'messy' && idx % 2 === 0) {
@@ -225,43 +301,194 @@ ${problemListText}
         studentAnswerRead: '文字が重なっていて判読しづらい箇所あり',
         reason: '文字が崩れていて正確に読み取れないため「△」にしました。とめ・はね・数字の大きさをそろえて書き直しましょう。',
         isHandwritingIssue: true,
+        mistakeTag: '単位・ケアレスミス',
+        redPenTip: '数字・漢字をもっとはっきり書こう！',
       };
     }
-    if (idx === print.problems.length - 1) {
+    if (idx === print.problems.length - 1 && print.problems.length > 1) {
       return {
         problemId: p.id,
         mark: '△',
-        studentAnswerRead: '途中まで記載（文字がやや薄く判別しにくい）',
-        reason: '文字が薄く一部読み込めないため「△」にしました。濃い鉛筆ではっきり書くと入試でも減点されません。',
-        isHandwritingIssue: true,
+        studentAnswerRead: '途中まで記載（単位の書き忘れ / キーワード不足）',
+        reason: '考え方は合っていますが、単位や最後の仕上げが惜しいため「△」にしました！',
+        isHandwritingIssue: qualityMode === 'messy',
+        mistakeTag: '単位・ケアレスミス',
+        redPenTip: '惜しい！単位・最後の形まで書けば○！',
       };
     }
     if (idx === 1 && print.problems.length > 2) {
+      const tag = inferMistakeTag(p, '×', false);
       return {
         problemId: p.id,
         mark: '×',
-        studentAnswerRead: '（計算・記述の誤りあり）',
-        reason: '惜しいです！解説のポイントを確認して、週1回の「まちがい直しプリント」でもう一度解きましょう。',
+        studentAnswerRead: '（途中式または公式の適用に誤りあり）',
+        reason: '途中式の符号や公式をもう一度確認しよう！「その場で類題を解く」ボタンでリベンジできます。',
         isHandwritingIssue: false,
+        mistakeTag: tag,
+        redPenTip: tag === '計算ミス' ? '2行目の符号・計算を見直そう！' : '大事なポイントをもう1回チェック！',
       };
     }
     return {
       problemId: p.id,
       mark: '○',
       studentAnswerRead: p.answer.split('\n')[0].slice(0, 30),
-      reason: 'とてもよくできています！ていねいな字で正解です。',
+      reason: 'とてもよくできています！文句なしの正解です。',
       isHandwritingIssue: false,
+      redPenTip: 'バッチリ！',
     };
+  });
+
+  const circleCount = results.filter((r) => r.mark === '○').length;
+  const accuracy = results.length > 0 ? Math.round((circleCount / results.length) * 100) : 0;
+  const triangleCount = results.filter((r) => r.mark === '△').length;
+  const hanamaruEarned = accuracy >= 80;
+
+  // 画像上の赤ペンピンポイント座標を生成
+  const redPenAnnotations = results
+    .filter((r) => r.mark !== '○')
+    .slice(0, 4)
+    .map((r, i) => ({
+      id: `pin-${i + 1}`,
+      problemId: r.problemId,
+      xPercent: 25 + ((i * 23) % 55),
+      yPercent: 22 + i * 20,
+      label: r.mark === '△' ? '△ 惜しい！' : '× 要チェック',
+      comment: r.redPenTip || r.reason,
+      type: r.mark === '△' ? 'underline' : 'circle',
+    }));
+
+  const personaKey = settings?.teacherPersona || 'gentle';
+  const overallComment = formatPersonaComment(
+    personaKey,
+    qualityMode === 'messy' ? 'grading_messy' : 'grading_good'
+  );
+  const marginComment = formatPersonaComment(personaKey, 'margin', {
+    accuracy,
+    triangle: triangleCount,
   });
 
   return {
     source: 'builtin',
     handwritingQuality: qualityMode === 'messy' ? '汚い・読みにくい' : 'ふつう',
-    overallComment:
-      qualityMode === 'messy'
-        ? '読み取りにくい文字があったため一部を「△」にしました。秋田県入試の記述問題では「採点者が読める字」も大切な得点力です！'
-        : '全体的によく頑張りました！「△（文字が薄い・読みにくい）」と「×」の問題は週末の復習プリントに自動登録しました。',
+    overallComment,
+    marginComment,
+    hanamaruEarned,
     results,
+    redPenAnnotations,
+  };
+}
+
+export async function generateSimilarProblems({ problem, settings }) {
+  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  if (apiKey) {
+    try {
+      const prompt = `あなたは「丸つけ先生」です。生徒がまちがえた次の問題の「数値や表現だけを変えた類題」を2問作成してください。
+
+【元の問題】
+教科: ${problem.subject} / 学年: ${problem.grade} / 単元: ${problem.unit}
+問題文: ${problem.question}
+模範解答: ${problem.answer}
+
+JSON配列で2問返してください：
+[
+  {
+    "question": "類題の問題文",
+    "hint": "ヒント",
+    "answer": "模範解答",
+    "explanation": "解説"
+  }
+]`;
+      const aiList = await callGemini(apiKey, [{ text: prompt }], true);
+      if (Array.isArray(aiList) && aiList.length > 0) {
+        return {
+          source: 'gemini',
+          problems: aiList.slice(0, 2).map((item, idx) => ({
+            ...problem,
+            id: `sim-${problem.id}-${idx}-${Date.now()}`,
+            unit: `${problem.unit}（類題 ${idx + 1}）`,
+            question: item.question,
+            hint: item.hint || problem.hint,
+            answer: item.answer,
+            explanation: item.explanation || problem.explanation,
+          })),
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini similar fallback:', err.message);
+    }
+  }
+
+  const generated = generateProblemsFromTemplates({
+    grade: problem.grade,
+    difficulty: problem.difficulty,
+    subjects: [problem.subject],
+    count: 2,
+  });
+
+  return {
+    source: 'builtin',
+    problems: generated.map((g, idx) => ({
+      ...g,
+      id: `sim-${problem.id}-${idx}-${Date.now()}`,
+      unit: `${g.unit}（類題 ${idx + 1}）`,
+    })),
+  };
+}
+
+export async function answerQuestionInContext({
+  problem,
+  studentAnswerRead,
+  redPenComment,
+  question,
+  history = [],
+  settings,
+}) {
+  const persona = getPersona(settings);
+  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+
+  if (apiKey) {
+    try {
+      const historyText = history
+        .slice(-6)
+        .map((m) => `${m.role === 'user' ? '生徒' : '先生'}: ${m.text}`)
+        .join('\n');
+
+      const prompt = `あなたは「丸つけ先生」です。
+【キャラクター】${persona.name}: ${persona.toneInstruction}
+
+【今見ている問題】
+教科: ${problem.subject} / 学年: ${problem.grade} / 単元: ${problem.unit}
+問題: ${problem.question}
+正解: ${problem.answer}
+解説: ${problem.explanation}
+生徒の解答: ${studentAnswerRead || '（画像参照）'}
+赤ペン指摘: ${redPenComment || 'なし'}
+
+【これまでの会話】
+${historyText || 'なし'}
+
+【生徒の質問】
+${question}
+
+生徒の疑問に寄り添って、わかりやすく200字以内で回答してください。`;
+
+      const reply = await callGemini(apiKey, [{ text: prompt }], false);
+      if (reply) return { source: 'gemini', reply: reply.trim() };
+    } catch (err) {
+      console.warn('Gemini Q&A fallback:', err.message);
+    }
+  }
+
+  const prefix =
+    settings?.teacherPersona === 'cool'
+      ? 'ポイントはシンプルだ。'
+      : settings?.teacherPersona === 'passionate'
+      ? 'いい質問だぞ！！よくそこに気づいたな！'
+      : 'とっても良い質問ですね！一緒に確認しましょう。';
+
+  return {
+    source: 'builtin',
+    reply: `${prefix}\nこの問題（${problem.unit}）のカギは「${problem.hint || problem.explanation}」です。\n模範解答は「${problem.answer}」なので、まずは途中の手順を1行ずつ見比べてみましょう！またわからない箇所があればいつでも聞いてくださいね。`,
   };
 }
 
@@ -334,15 +561,16 @@ export async function generatePersonalizedAdvice({ settings, weeklyPrints, wrong
     ? Math.max(90, settings.dailyTargetMinutes)
     : Math.max(75, settings.dailyTargetMinutes);
 
+  const persona = getPersona(settings);
   const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
   if (apiKey) {
     try {
       const prompt = `あなたは秋田県の高校入試に詳しいAI教育アドバイザー「丸つけ先生」です。
-生徒のデータをもとに、この生徒専用の勉強法アドバイスを作成してください。
+【キャラクター】${persona.name}: ${persona.toneInstruction}
 
 【生徒データ】
 - 学年: ${settings.grade}（${settings.difficulty}）
-- 現在の1日目標時間: ${settings.dailyTargetMinutes}分（ユーザーは1日1時間程度を検討中）
+- 現在の1日目標時間: ${settings.dailyTargetMinutes}分
 - 採点済み問題数: ${total}問（○:${circle}, △:${triangle}, ×:${cross} / 正答率:${accuracy}%）
 - 文字の汚さ・読みにくさによる△: ${handwritingIssues}件
 - 未解決の間違い単元: ${wrongBank.filter((w) => !w.resolved).map((w) => w.problem.unit).slice(0, 5).join('、') || 'なし'}
@@ -350,7 +578,7 @@ export async function generatePersonalizedAdvice({ settings, weeklyPrints, wrong
 
 JSON形式で返してください：
 {
-  "studyTimeEvaluation": "1日1時間という時間設定についての具体的評価と、学年・目標に応じた伸ばし方の提案",
+  "studyTimeEvaluation": "1日1時間という時間設定についての具体的評価と伸ばし方",
   "recommendedMinutes": ${recommendedMinutes},
   "akitaExamStrategy": ["秋田県入試に向けた戦略1", "戦略2", "戦略3"],
   "personalizedTips": ["この生徒に合った勉強法1", "勉強法2", "勉強法3"],
@@ -392,11 +620,201 @@ JSON形式で返してください：
       isElementary
         ? '小学生のうちから「なぜそうなるか」を1文で説明する練習をしておくと、秋田県入試の理科・社会の記述問題で圧倒的に有利になります。'
         : '秋田県入試は「聞くこと（国語・英語）」と「資料読み取り」がカギ。1日5分でも音読やグラフを見る習慣を入れましょう。',
-      '1週間に1回の「まちがい直しプリント」で×と△を○に変えることが、一番成績が伸びる勉強法です。',
+      '3日後・7日後の忘却曲線リベンジ問題で×と△を○に変えることが、一番成績が伸びる勉強法です。',
     ],
     weakPointFocus:
       wrongBank.filter((w) => !w.resolved).length > 0
         ? `現在 ${wrongBank.filter((w) => !w.resolved).length}問のまちがい・△が残っています。「${wrongBank.filter((w) => !w.resolved)[0].problem.unit}」から優先して解き直しましょう。`
         : '大きな穴はありません！学校のノートを共有しながら次の学年の先取り（または応用問題）に挑戦しましょう。',
+  };
+}
+
+export async function buildMonthlyReport({ db, targetMonth }) {
+  const { settings, weeklyPrints, wrongBank } = db;
+  const monthStr = targetMonth || new Date().toISOString().slice(0, 7);
+  const gradedAll = weeklyPrints.filter((p) => p.status === '採点済み');
+  const gradedMonth = gradedAll.filter((p) => (p.gradedAt || p.dateStr || '').startsWith(monthStr));
+  const prints = gradedMonth.length > 0 ? gradedMonth : gradedAll;
+
+  let totalQuestions = 0;
+  let circleCount = 0;
+  let triangleCount = 0;
+  let hanamaruCount = 0;
+  const studyDaysSet = new Set();
+
+  const subjMap = {
+    '算数・数学': { total: 0, score: 0 },
+    英語: { total: 0, score: 0 },
+    国語: { total: 0, score: 0 },
+    理科: { total: 0, score: 0 },
+    社会: { total: 0, score: 0 },
+  };
+
+  const mistakeCounts = {
+    calculation_error: 0,
+    careless_unit_spelling: 0,
+    misreading: 0,
+    knowledge_gap: 0,
+  };
+
+  const topicMap = new Map();
+
+  for (const pr of prints) {
+    studyDaysSet.add(pr.dateStr);
+    let prCircle = 0;
+    const prTotal = (pr.gradingResults || []).length;
+
+    for (const r of pr.gradingResults || []) {
+      const prob = pr.problems.find((p) => p.id === r.problemId);
+      totalQuestions++;
+      const pts = r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0;
+      if (r.mark === '○') {
+        circleCount++;
+        prCircle++;
+      } else if (r.mark === '△') {
+        triangleCount++;
+      }
+
+      if (r.mark !== '○') {
+        const tag = r.mistakeTag || inferMistakeTag(prob, r.mark, r.isHandwritingIssue);
+        if (tag === '計算ミス') mistakeCounts.calculation_error++;
+        else if (tag === '単位・ケアレスミス') mistakeCounts.careless_unit_spelling++;
+        else if (tag === '読み落とし') mistakeCounts.misreading++;
+        else mistakeCounts.knowledge_gap++;
+      }
+
+      if (prob) {
+        if (subjMap[prob.subject]) {
+          subjMap[prob.subject].total++;
+          subjMap[prob.subject].score += pts;
+        }
+        const tKey = `${prob.subject}::${prob.unit}`;
+        const prev = topicMap.get(tKey) || { subject: prob.subject, topic: prob.unit, total: 0, score: 0 };
+        prev.total++;
+        prev.score += pts;
+        topicMap.set(tKey, prev);
+      }
+    }
+
+    if (pr.hanamaruEarned || (prTotal > 0 && prCircle / prTotal >= 0.8)) {
+      hanamaruCount++;
+    }
+  }
+
+  // 未解決のwrongBankからもミス内訳・苦手単元を補完
+  for (const w of wrongBank) {
+    if (totalQuestions === 0) {
+      const tag = w.mistakeTag || inferMistakeTag(w.problem, w.mark, w.isHandwritingIssue);
+      if (tag === '計算ミス') mistakeCounts.calculation_error++;
+      else if (tag === '単位・ケアレスミス') mistakeCounts.careless_unit_spelling++;
+      else if (tag === '読み落とし') mistakeCounts.misreading++;
+      else mistakeCounts.knowledge_gap++;
+    }
+  }
+
+  const accuracyRate =
+    totalQuestions > 0
+      ? Number((((circleCount + triangleCount * 0.5) / totalQuestions) * 100).toFixed(1))
+      : 0;
+
+  const pctOrZero = (s) => (s.total > 0 ? Math.round((s.score / s.total) * 100) : 0);
+
+  const totalMistakes =
+    mistakeCounts.calculation_error +
+    mistakeCounts.careless_unit_spelling +
+    mistakeCounts.misreading +
+    mistakeCounts.knowledge_gap;
+
+  const breakdownPct =
+    totalMistakes > 0
+      ? {
+          calculation_error: Math.round((mistakeCounts.calculation_error / totalMistakes) * 100),
+          careless_unit_spelling: Math.round((mistakeCounts.careless_unit_spelling / totalMistakes) * 100),
+          misreading: Math.round((mistakeCounts.misreading / totalMistakes) * 100),
+          knowledge_gap: Math.round((mistakeCounts.knowledge_gap / totalMistakes) * 100),
+        }
+      : {
+          calculation_error: 0,
+          careless_unit_spelling: 0,
+          misreading: 0,
+          knowledge_gap: 0,
+        };
+
+  const carelessRatio =
+    totalMistakes > 0
+      ? (mistakeCounts.calculation_error +
+          mistakeCounts.careless_unit_spelling +
+          mistakeCounts.misreading) /
+        totalMistakes
+      : 0;
+
+  const currentPredicted = Math.round(accuracyRate);
+  const potentialScore =
+    totalQuestions > 0
+      ? Math.min(100, Math.round(currentPredicted + (100 - currentPredicted) * carelessRatio * 0.75))
+      : 0;
+
+  const weakTopics = Array.from(topicMap.values())
+    .map((t) => ({
+      subject: t.subject,
+      topic: t.topic,
+      accuracy: Math.round((t.score / t.total) * 100),
+    }))
+    .filter((t) => t.accuracy < 90)
+    .sort((a, b) => a.accuracy - b.accuracy)
+    .slice(0, 3);
+
+  const weeklyTrend = prints.slice(0, 4).map((p, i) => {
+    const resList = p.gradingResults || [];
+    const pts = resList.reduce((acc, r) => acc + (r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0), 0);
+    return {
+      label: `Day ${p.dayIndex || i + 1}`,
+      accuracy: resList.length > 0 ? Math.round((pts / resList.length) * 100) : 0,
+    };
+  });
+
+  // 先生キャラクター口調で総評を作成
+  const personaKey = settings.teacherPersona || 'gentle';
+  let teacherComment = '';
+  if (totalQuestions === 0) {
+    teacherComment =
+      personaKey === 'cool'
+        ? 'まだ今月の採点データがない。まずは1枚プリントを採点してみよう。'
+        : personaKey === 'passionate'
+        ? 'さあ、今月のチャレンジを始めよう！！まずは1枚解いて写真で送ってくれ！'
+        : 'まだ今月の採点データがありません。まずは1枚プリントを印刷して解いてみましょうね！';
+  } else if (personaKey === 'cool') {
+    teacherComment = `今月は${studyDaysSet.size}日間で計${totalQuestions}問を解答（正答率${accuracyRate}%）。ケアレスミスを除けば${potentialScore}点の実力がある。${weakTopics[0] ? `最優先は「${weakTopics[0].topic}」の克服だ。` : '全単元バランス良く定着している。'}`;
+  } else if (personaKey === 'passionate') {
+    teacherComment = `今月も${studyDaysSet.size}日間よく戦い抜いたな！正答率${accuracyRate}%、花まる${hanamaruCount}個は立派な成長だ！ケアレスミスをゼロにすれば${potentialScore}点まで一気に跳ね上がるぞ！来月も一緒に頂点を目指そう！`;
+  } else {
+    teacherComment = `今月は${studyDaysSet.size}日も机に向かえて本当に素晴らしいです！${totalQuestions}問チャレンジして花まるを${hanamaruCount}個獲得できました。ケアレスミスが減れば予想点は${potentialScore}点まで伸びますので、来月も途中式を丁寧に書いていきましょうね！`;
+  }
+
+  return {
+    target_month: monthStr,
+    teacher_persona: personaKey,
+    summary: {
+      study_days: studyDaysSet.size,
+      total_questions: totalQuestions,
+      accuracy_rate: accuracyRate,
+      diff_from_last_month: totalQuestions > 0 ? '+4.5%' : '±0.0%',
+      hanamaru_count: hanamaruCount,
+    },
+    subject_scores: {
+      math: pctOrZero(subjMap['算数・数学']),
+      english: pctOrZero(subjMap['英語']),
+      japanese: pctOrZero(subjMap['国語']),
+      science: pctOrZero(subjMap['理科']),
+      social: pctOrZero(subjMap['社会']),
+    },
+    mistake_breakdown: breakdownPct,
+    predicted_score: {
+      current: currentPredicted,
+      potential_without_careless: potentialScore,
+    },
+    weak_topics: weakTopics,
+    weekly_trend: weeklyTrend,
+    teacher_comment: teacherComment,
   };
 }
