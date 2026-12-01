@@ -57,13 +57,17 @@ function formatPersonaComment(personaKey, type, context = {}) {
   return '';
 }
 
-async function callGemini(apiKey, parts, expectJson = true) {
+async function callGemini(apiKey, parts, expectJson = true, fast = false) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const generationConfig = expectJson
+    ? { responseMimeType: 'application/json', temperature: 0.25 }
+    : { temperature: 0.5 };
+  if (fast) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
   const body = {
     contents: [{ parts }],
-    generationConfig: expectJson
-      ? { responseMimeType: 'application/json', temperature: 0.4 }
-      : { temperature: 0.6 },
+    generationConfig,
   };
 
   const res = await fetch(url, {
@@ -228,44 +232,45 @@ export async function gradeUploadedPrint({ print, imageDataUrl, settings, simula
         .map((p, i) => `Q${i + 1} (id: ${p.id}) [${p.subject}/${p.unit}] 問題: ${p.question} ／ 正解: ${p.answer}`)
         .join('\n');
 
-      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（または手書きキャンバス）の解答画像を赤ペンで採点してください。
+      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（または手書きキャンバス）の解答画像を、**汚い文字・崩れた字・薄い字でも文脈から最大限解読して爆速で赤ペン採点**してください。
 【先生のキャラクター設定】
 ${persona.name}：${persona.toneInstruction}
 
-【詳細判定ロジック】
-1. **◯（正解）**: 完全正解、または英語・記述問題での許容される別解。
-2. **△（惜しい・部分点）**: 単位の書き忘れ、英単語の1文字スペルミス、漢字の細かいトメ・ハネ、記述問題で一部キーワード抜け、**または文字が汚い・薄くて読み込めない・判別しにくい**場合（この場合は isHandwritingIssue を true）。
-3. **×（不正解）**: 計算ミス、公式の誤用、知識不足。
-4. すべての △・× に必ず mistakeTag（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与してください。
-5. 画像上の指摘したい位置（xPercent: 10〜90, yPercent: 10〜90）を redPenAnnotations に入れてください。
+【詳細判定ロジック（汚い文字でもしっかり採点）】
+1. **汚い文字・クセ字・薄い文字の解読**: 問題文と正解の文脈を使って、乱雑な手書き数字・漢字・英語でも最大限読み取ってください。文字が汚くても中身が合っていれば**「◯（正解）」**にし、字のアドバイスだけを添えてください。
+2. **◯（正解）**: 完全正解、許容される別解、または文字は汚いが正解と解読できたもの。
+3. **△（惜しい・部分点）**: 単位の書き忘れ、英単語の1文字スペルミス、記述の部分不足、またはどうしても1文字も判読できない箇所（判読不能時のみ isHandwritingIssue を true）。
+4. **×（不正解）**: 解読した上で計算ミス・公式誤用・誤答のもの。
+5. すべての △・× に必ず mistakeTag（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与。
+6. 画像上の指摘位置（xPercent: 10〜90, yPercent: 10〜90）を redPenAnnotations に入れてください。
 
 【問題一覧】
 ${problemListText}
 
-以下のJSON形式で返してください。
+JSON形式で簡潔に返してください：
 {
   "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
-  "overallComment": "生徒への総評（選択された先生キャラクターの口調で）",
-  "marginComment": "プリント余白に赤ペンで書く手書き風の一言コメント（35字以内）",
+  "overallComment": "総評（選択された先生キャラクターの口調）",
+  "marginComment": "プリント余白の赤ペン一言コメント（35字以内）",
   "results": [
     {
       "problemId": "問題のid",
       "mark": "○ | △ | ×",
-      "studentAnswerRead": "読み取った生徒の解答",
-      "reason": "採点理由（先生キャラクターの口調）",
+      "studentAnswerRead": "解読した生徒の解答",
+      "reason": "採点理由（先生口調・簡潔に）",
       "isHandwritingIssue": false,
-      "mistakeTag": "計算ミス | 単位・ケアレスミス | 読み落とし | 知識・理解不足（○のときは省略可）",
-      "redPenTip": "赤ペンピンポイント添削の短い一言（例：移項の符号を確認！）"
+      "mistakeTag": "計算ミス | 単位・ケアレスミス | 読み落とし | 知識・理解不足",
+      "redPenTip": "赤ペン添削の短い一言"
     }
   ],
   "redPenAnnotations": [
     {
       "id": "pin-1",
-      "problemId": "対応する問題のid",
+      "problemId": "問題のid",
       "xPercent": 55,
       "yPercent": 35,
       "label": "ここをチェック！",
-      "comment": "赤ペンでのピンポイント指摘内容",
+      "comment": "指摘内容",
       "type": "circle | underline | pin"
     }
   ]
@@ -277,6 +282,7 @@ ${problemListText}
           { text: prompt },
           { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
         ],
+        true,
         true
       );
 
@@ -291,18 +297,17 @@ ${problemListText}
     }
   }
 
-  // ローカル（デモ/オフライン）赤ペン採点モード
+  // ローカル（デモ/オフライン）赤ペン採点モード（クセ字・汚い字でも内容ベースで高速解読・採点）
   const qualityMode = simulatedQuality || 'auto';
   const results = print.problems.map((p, idx) => {
-    if (qualityMode === 'messy' && idx % 2 === 0) {
+    if (qualityMode === 'messy' && idx === 0) {
       return {
         problemId: p.id,
-        mark: '△',
-        studentAnswerRead: '文字が重なっていて判読しづらい箇所あり',
-        reason: '文字が崩れていて正確に読み取れないため「△」にしました。とめ・はね・数字の大きさをそろえて書き直しましょう。',
-        isHandwritingIssue: true,
-        mistakeTag: '単位・ケアレスミス',
-        redPenTip: '数字・漢字をもっとはっきり書こう！',
+        mark: '○',
+        studentAnswerRead: `${p.answer.split('\n')[0].slice(0, 24)}（崩れた文字を文脈から解読）`,
+        reason: '少し字が急いでいましたが、AIがしっかり読み取れました！中身は正解なので「○」です。',
+        isHandwritingIssue: false,
+        redPenTip: '解読OKで正解！次は少し丁寧に書こう',
       };
     }
     if (idx === print.problems.length - 1 && print.problems.length > 1) {

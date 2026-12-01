@@ -80,6 +80,8 @@ function sanitizeUser(u) {
     displayName: u.displayName,
     role: u.role,
     plan: u.plan,
+    billingCycle: u.billingCycle,
+    planExpiresAt: u.planExpiresAt,
     createdAt: u.createdAt,
   };
 }
@@ -151,7 +153,17 @@ function saveStore(store) {
 
 function resolveUser(req, store) {
   const token = req.headers['x-auth-token'];
-  let userId = token && store.sessions[token] ? store.sessions[token] : 'guest';
+  let userId = 'guest';
+  if (token && store.sessions[token]) {
+    const sess = store.sessions[token];
+    if (typeof sess === 'string') {
+      userId = sess;
+    } else if (sess && sess.userId && (!sess.expiresAt || Date.now() < sess.expiresAt)) {
+      userId = sess.userId;
+    } else {
+      delete store.sessions[token];
+    }
+  }
   let user = store.users.find((u) => u.id === userId);
   if (!user) {
     user = store.users[0];
@@ -167,22 +179,94 @@ function resolveUser(req, store) {
   return { user, db: store.workspaces[userId] };
 }
 
-function isProActive(req, user) {
-  return req.headers['x-app-env'] === 'app' && user?.plan === 'app_pro';
+function createSessionToken(store, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  store.sessions[token] = {
+    userId,
+    expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000, // 30日間有効
+  };
+  return token;
 }
 
+function sanitizeSettings(settings) {
+  const copy = { ...settings };
+  const hasKey = Boolean(copy.geminiApiKey);
+  copy.geminiApiKey = '';
+  copy.hasGeminiApiKey = hasKey;
+  return copy;
+}
+
+function isValidImageDataUrl(val) {
+  if (!val) return true;
+  if (typeof val !== 'string') return false;
+  return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val);
+}
+
+// 認証エンドポイント用 ブルートフォース対策レートリミッタ
+const authAttempts = new Map();
+function authRateLimit(req, res, next) {
+  const ip = req.ip || req.socket?.remoteAddress || 'local';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const rec = authAttempts.get(ip);
+  if (rec && now - rec.start < windowMs) {
+    if (rec.count >= 15) {
+      return res.status(429).json({
+        error: '試行回数が上限に達しました。15分ほど待ってから再度お試しください。',
+      });
+    }
+    rec.count++;
+  } else {
+    authAttempts.set(ip, { count: 1, start: now });
+  }
+  next();
+}
+
+function isProActive(req, user) {
+  if (req.headers['x-app-env'] !== 'app' || user?.plan !== 'app_pro') return false;
+  if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
+    return Date.now() < new Date(user.planExpiresAt).getTime();
+  }
+  return true;
+}
+
+const ALLOWED_ORIGIN_RE =
+  /^(https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?|(capacitor|ionic):\/\/localhost)$/i;
+
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: '25mb' }));
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  next();
+});
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin || ALLOWED_ORIGIN_RE.test(origin)) {
+        cb(null, true);
+      } else {
+        cb(new Error('Not allowed by CORS'));
+      }
+    },
+  })
+);
+app.use(express.json({ limit: '12mb' }));
 
 // ================= アカウント・プラン API =================
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authRateLimit, (req, res) => {
   const store = loadStore();
   const { username, password, displayName, role } = req.body || {};
   const cleanUser = String(username || '').trim().toLowerCase();
-  if (!cleanUser || !password || String(password).length < 4) {
-    return res.status(400).json({ error: 'ユーザーIDと4文字以上のパスワードを入力してください' });
+  if (!cleanUser || cleanUser.length > 32 || !/^[a-z0-9._-]+$/.test(cleanUser)) {
+    return res.status(400).json({ error: 'ユーザーIDは半角英数字（._-）で32文字以内で入力してください' });
+  }
+  if (!password || String(password).length < 4 || String(password).length > 128) {
+    return res.status(400).json({ error: '4文字以上のパスワードを入力してください' });
   }
   if (store.users.some((u) => u.username === cleanUser)) {
     return res.status(409).json({ error: 'このユーザーIDはすでに登録されています' });
@@ -191,7 +275,7 @@ app.post('/api/auth/register', (req, res) => {
   const newUser = {
     id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     username: cleanUser,
-    displayName: String(displayName || cleanUser).trim(),
+    displayName: String(displayName || cleanUser).trim().slice(0, 40),
     role: ['student', 'parent', 'teacher'].includes(role) ? role : 'student',
     plan: 'free',
     passwordHash: hashPassword(String(password)),
@@ -200,14 +284,13 @@ app.post('/api/auth/register', (req, res) => {
 
   store.users.push(newUser);
   store.workspaces[newUser.id] = createAccountWorkspace(newUser.displayName);
-  const token = crypto.randomBytes(24).toString('hex');
-  store.sessions[token] = newUser.id;
+  const token = createSessionToken(store, newUser.id);
   saveStore(store);
 
   res.json({ token, user: sanitizeUser(newUser) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authRateLimit, (req, res) => {
   const store = loadStore();
   const { username, password } = req.body || {};
   const cleanUser = String(username || '').trim().toLowerCase();
@@ -215,8 +298,7 @@ app.post('/api/auth/login', (req, res) => {
   if (!user || !user.passwordHash || !verifyPassword(String(password || ''), user.passwordHash)) {
     return res.status(401).json({ error: 'ユーザーIDまたはパスワードが正しくありません' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  store.sessions[token] = user.id;
+  const token = createSessionToken(store, user.id);
   saveStore(store);
 
   res.json({ token, user: sanitizeUser(user) });
@@ -261,7 +343,16 @@ app.put('/api/account/plan', (req, res) => {
   }
   user.plan = plan;
   if (plan === 'app_pro') {
-    user.billingCycle = billingCycle === 'yearly' ? 'yearly' : 'monthly';
+    const validCycles = ['pass_7d', 'monthly', 'yearly'];
+    user.billingCycle = validCycles.includes(billingCycle) ? billingCycle : 'monthly';
+    if (user.billingCycle === 'pass_7d') {
+      user.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    } else {
+      delete user.planExpiresAt;
+    }
+  } else {
+    delete user.billingCycle;
+    delete user.planExpiresAt;
   }
   saveStore(store);
   res.json({ user: sanitizeUser(user) });
@@ -275,6 +366,7 @@ app.get('/api/state', (req, res) => {
   res.json({
     user: sanitizeUser(user),
     ...db,
+    settings: sanitizeSettings(db.settings),
   });
 });
 
@@ -282,20 +374,33 @@ app.put('/api/settings', (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
   const incoming = { ...req.body };
+  // Gemini APIキー保護：空送信時は既存キーを維持し、明示削除フラグ時のみ消去
+  if (incoming.clearGeminiApiKey) {
+    incoming.geminiApiKey = '';
+  } else if (!incoming.geminiApiKey) {
+    incoming.geminiApiKey = db.settings.geminiApiKey || '';
+  }
+  delete incoming.clearGeminiApiKey;
+  delete incoming.hasGeminiApiKey;
+
   // ブラウザ無料版または未契約時は1日最大5問に制限
   if (!isProActive(req, user) && incoming.dailyProblemCount > 5) {
     incoming.dailyProblemCount = 5;
   }
   db.settings = { ...db.settings, ...incoming };
   saveStore(store);
-  res.json({ settings: db.settings });
+  res.json({ settings: sanitizeSettings(db.settings) });
 });
 
 app.post('/api/prints/generate-week', async (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
   if (req.body?.settings) {
-    db.settings = { ...db.settings, ...req.body.settings };
+    const patch = { ...req.body.settings };
+    delete patch.geminiApiKey;
+    delete patch.hasGeminiApiKey;
+    delete patch.clearGeminiApiKey;
+    db.settings = { ...db.settings, ...patch };
   }
   const effectiveSettings = {
     ...db.settings,
@@ -333,6 +438,9 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   if (!print) return res.status(404).json({ error: 'Print not found' });
 
   const { imageDataUrl, simulatedQuality } = req.body || {};
+  if (!isValidImageDataUrl(imageDataUrl)) {
+    return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
+  }
   const grading = await gradeUploadedPrint({
     print,
     imageDataUrl,
@@ -455,6 +563,9 @@ app.post('/api/school-notes', async (req, res) => {
   const store = loadStore();
   const { db } = resolveUser(req, store);
   const { subject, title, memo, imageDataUrl } = req.body || {};
+  if (!isValidImageDataUrl(imageDataUrl)) {
+    return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
+  }
   const analysis = await analyzeSchoolNote({
     subject: subject || '算数・数学',
     title: title || '学校のノート',

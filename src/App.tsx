@@ -451,7 +451,7 @@ export function App() {
       {gradingTarget && (
         <GradingModal
           print={gradingTarget}
-          hasApiKey={Boolean(state.settings.geminiApiKey)}
+          hasApiKey={Boolean(state.settings.hasGeminiApiKey || state.settings.geminiApiKey)}
           persona={state.settings.teacherPersona || 'gentle'}
           onClose={() => setGradingTarget(null)}
           onSubmitGrade={handleSubmitGrade}

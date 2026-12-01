@@ -2,6 +2,7 @@ import { detectAppEnvironment } from './plans';
 import {
   AccountRole,
   AppState,
+  BillingCycle,
   DailyPrint,
   MarkStatus,
   MonthlyReportData,
@@ -108,7 +109,7 @@ export async function updateAccountProfile(payload: {
 
 export async function updateAccountPlan(
   plan: PlanId,
-  billingCycle?: 'monthly' | 'yearly'
+  billingCycle?: BillingCycle
 ): Promise<{ user: UserAccount }> {
   const res = await fetch(`${getBaseUrl()}/account/plan`, {
     method: 'PUT',

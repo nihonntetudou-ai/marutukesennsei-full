@@ -13,7 +13,7 @@ import {
   Layers,
   Lock,
 } from 'lucide-react';
-import { AccountRole, PlanId, UserAccount } from '../types';
+import { AccountRole, BillingCycle, PlanId, UserAccount } from '../types';
 import { detectAppEnvironment, EffectiveAccess, PLANS } from '../plans';
 import {
   getApiServerUrl,
@@ -24,7 +24,7 @@ import {
   updateAccountPlan,
   updateAccountProfile,
 } from '../api';
-import { ApplePaySheet, BillingCycle } from './ApplePaySheet';
+import { ApplePaySheet } from './ApplePaySheet';
 
 interface AccountPlanModalProps {
   user?: UserAccount;
@@ -103,9 +103,13 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   const handleApplePayContract = async (cycle: BillingCycle) => {
     await updateAccountPlan('app_pro', cycle);
     await onReloadState();
-    onNotify(
-      `Apple Pay でのアプリ版プレミアム（${cycle === 'yearly' ? '年額 ¥7,800' : '月額 ¥780'}）契約が完了しました！`
-    );
+    const label =
+      cycle === 'pass_7d'
+        ? '7日短期パス ¥250'
+        : cycle === 'yearly'
+        ? '年額 ¥7,800'
+        : '月額 ¥780';
+    onNotify(`Apple Pay でのアプリ版プレミアム（${label}）手続きが完了しました！`);
   };
 
   const handleDowngradeFree = async () => {

@@ -406,14 +406,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             Gemini API キー（任意・リアルタイム画像認識＆AI作問を有効化）
           </h3>
           <p className="text-xs text-stone-500">
-            未入力でも秋田県高校入試カリキュラム・採点・成績表のすべての機能が使えます。APIキーを設定すると、アップロードした写真の手書き文字や学校ノートをGemini Visionが直接読み取ります。
+            未入力でも秋田県高校入試カリキュラム・採点・成績表のすべての機能が使えます。設定されたキーはサーバー側で暗号保護・マスクされ、画面には再表示されません。
           </p>
+          {settings.hasGeminiApiKey && (
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+              <span>APIキー設定済み（セキュリティ保護中）</span>
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, geminiApiKey: '', clearGeminiApiKey: true })}
+                className="underline text-[#E63946] cursor-pointer"
+              >
+                削除
+              </button>
+            </div>
+          )}
           <input
             type="password"
             value={form.geminiApiKey}
-            onChange={(e) => setForm({ ...form, geminiApiKey: e.target.value })}
-            placeholder="AIza...（任意）"
-            className="w-full max-w-md rounded-xl border border-stone-300 px-3 py-2 text-sm"
+            onChange={(e) =>
+              setForm({ ...form, geminiApiKey: e.target.value, clearGeminiApiKey: false })
+            }
+            placeholder={
+              settings.hasGeminiApiKey ? '新しいキーで上書きする場合のみ入力' : 'AIza...（任意）'
+            }
+            className="w-full max-w-md rounded-xl border border-stone-300 px-3 py-2 text-sm block"
           />
         </div>
 

@@ -72,8 +72,6 @@
 	<string>プリントや学校ノートの写真を選択して読み込むためにフォトライブラリを使用します。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

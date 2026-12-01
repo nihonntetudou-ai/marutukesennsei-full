@@ -6,6 +6,7 @@ export type PaperSize = 'A4' | 'B5' | 'B4';
 export type TeacherPersona = 'gentle' | 'cool' | 'passionate';
 export type PlanId = 'free' | 'app_pro';
 export type AccountRole = 'student' | 'parent' | 'teacher';
+export type BillingCycle = 'pass_7d' | 'monthly' | 'yearly';
 
 export interface UserAccount {
   id: string;
@@ -13,6 +14,8 @@ export interface UserAccount {
   displayName: string;
   role: AccountRole;
   plan: PlanId;
+  billingCycle?: BillingCycle;
+  planExpiresAt?: string;
   createdAt: string;
 }
 export type MistakeTag =
@@ -114,6 +117,8 @@ export interface StudySettings {
   reminderEnabled: boolean;
   reminderTime: string;
   geminiApiKey: string;
+  hasGeminiApiKey?: boolean;
+  clearGeminiApiKey?: boolean;
   autoStepUpToJuniorHigh: boolean;
   paperSize: PaperSize;
   schoolName: string;

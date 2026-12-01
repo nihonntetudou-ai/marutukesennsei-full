@@ -117,16 +117,42 @@ export const GradingModal: React.FC<GradingModalProps> = ({
     setIsDrawing(false);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const compressImageToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') return;
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1100;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = maxDim / Math.max(width, height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(reader.result as string);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = () => resolve(reader.result as string);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressImageToDataUrl(file);
+    setImageDataUrl(compressed);
   };
 
   const handleRunGrade = async () => {
@@ -337,7 +363,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           checked={simulatedQuality === 'messy'}
                           onChange={() => setSimulatedQuality('messy')}
                         />
-                        「文字が汚い・読みにくい」△判定テスト
+                        クセ字・汚い文字でも高速解読して採点（内容が合っていれば○）
                       </label>
                     </div>
                   </div>
