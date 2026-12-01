@@ -30,7 +30,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     id: 'app_pro',
     name: 'アプリ版プレミアム',
     badge: 'Apple Pay 契約',
-    priceLabel: '月額 ¥480（7日間無料トライアル）',
+    priceLabel: '月額 ¥780 ／ 年額 ¥7,800（2ヶ月分お得・7日間無料）',
     description: 'iPhone/iPadアプリ内で Apple Pay を使って契約すると、全機能が解放されます。',
     maxDailyProblems: 1000,
     features: [

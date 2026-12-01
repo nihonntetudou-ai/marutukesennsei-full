@@ -1,28 +1,55 @@
 import React, { useState } from 'react';
 import { X, CheckCircle2, ShieldCheck, CreditCard, ScanFace } from 'lucide-react';
 
+export type BillingCycle = 'monthly' | 'yearly';
+
 interface ApplePaySheetProps {
   planName: string;
-  priceText: string;
-  onConfirm: () => Promise<void>;
+  initialCycle?: BillingCycle;
+  onConfirm: (cycle: BillingCycle) => Promise<void>;
   onClose: () => void;
 }
 
+const CYCLE_OPTIONS: Record<
+  BillingCycle,
+  {
+    title: string;
+    badge?: string;
+    priceText: string;
+    renewalNote: string;
+  }
+> = {
+  monthly: {
+    title: '月額プラン',
+    priceText: '¥780 / 月（7日間無料）',
+    renewalNote: '無料トライアル終了後に自動で ¥780/月 が請求されます。iPhoneの設定からいつでも解約できます。',
+  },
+  yearly: {
+    title: '年額プラン',
+    badge: '2ヶ月分お得',
+    priceText: '¥7,800 / 年（月あたり ¥650）',
+    renewalNote: '無料トライアル終了後に自動で ¥7,800/年 が請求されます。iPhoneの設定からいつでも解約できます。',
+  },
+};
+
 export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
   planName,
-  priceText,
+  initialCycle = 'monthly',
   onConfirm,
   onClose,
 }) => {
+  const [cycle, setCycle] = useState<BillingCycle>(initialCycle);
   const [step, setStep] = useState<'ready' | 'processing' | 'done'>('ready');
   const [error, setError] = useState('');
+
+  const activeOption = CYCLE_OPTIONS[cycle];
 
   const handlePay = async () => {
     setError('');
     setStep('processing');
     try {
       await new Promise((r) => setTimeout(r, 900));
-      await onConfirm();
+      await onConfirm(cycle);
       setStep('done');
       setTimeout(() => {
         onClose();
@@ -52,6 +79,39 @@ export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
         </div>
 
         <div className="p-5 space-y-3.5">
+          {/* 支払いサイクル選択（月額 / 年額） */}
+          <div className="grid grid-cols-2 gap-2">
+            {(['monthly', 'yearly'] as BillingCycle[]).map((c) => {
+              const opt = CYCLE_OPTIONS[c];
+              const selected = cycle === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  disabled={step !== 'ready'}
+                  onClick={() => setCycle(c)}
+                  className={`rounded-2xl p-3 text-left border transition cursor-pointer ${
+                    selected
+                      ? 'bg-white border-black ring-2 ring-black/15 shadow-xs'
+                      : 'bg-white/60 border-stone-200 text-stone-600 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-stone-900">{opt.title}</span>
+                    {opt.badge && (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        {opt.badge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-extrabold text-[#E63946] mt-1">
+                    {c === 'monthly' ? '¥780 / 月' : '¥7,800 / 年'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
           {/* 支払いカード */}
           <div className="bg-white rounded-2xl p-3.5 flex items-center justify-between shadow-xs">
             <div className="flex items-center gap-3">
@@ -70,19 +130,19 @@ export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
           <div className="bg-white rounded-2xl p-4 space-y-2 shadow-xs">
             <div className="flex justify-between items-start gap-2 text-xs">
               <span className="text-stone-500">プラン</span>
-              <span className="font-bold text-stone-900 text-right">{planName}</span>
+              <span className="font-bold text-stone-900 text-right">
+                {planName}（{activeOption.title}）
+              </span>
             </div>
             <div className="flex justify-between items-start gap-2 text-xs">
               <span className="text-stone-500">料金</span>
-              <span className="font-bold text-stone-900 text-right">{priceText}</span>
+              <span className="font-bold text-stone-900 text-right">{activeOption.priceText}</span>
             </div>
             <div className="border-t border-stone-100 pt-2 flex justify-between items-center">
               <span className="text-xs font-bold text-stone-700">お支払い合計（本日）</span>
               <span className="text-lg font-extrabold text-stone-900">¥0（7日間無料）</span>
             </div>
-            <p className="text-[10px] text-stone-400 leading-relaxed">
-              無料トライアル終了後に自動で ¥480/月 が請求されます。iPhoneの設定からいつでも解約できます。
-            </p>
+            <p className="text-[10px] text-stone-400 leading-relaxed">{activeOption.renewalNote}</p>
           </div>
 
           {error && (

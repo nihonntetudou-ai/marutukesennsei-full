@@ -250,7 +250,7 @@ app.put('/api/account/profile', (req, res) => {
 app.put('/api/account/plan', (req, res) => {
   const store = loadStore();
   const { user } = resolveUser(req, store);
-  const { plan } = req.body || {};
+  const { plan, billingCycle } = req.body || {};
   if (!['free', 'app_pro'].includes(plan)) {
     return res.status(400).json({ error: '不正なプランです' });
   }
@@ -260,6 +260,9 @@ app.put('/api/account/plan', (req, res) => {
       .json({ error: 'アプリ版プランの契約（Apple Pay）はiPhone/iPadアプリ内でのみ行えます' });
   }
   user.plan = plan;
+  if (plan === 'app_pro') {
+    user.billingCycle = billingCycle === 'yearly' ? 'yearly' : 'monthly';
+  }
   saveStore(store);
   res.json({ user: sanitizeUser(user) });
 });

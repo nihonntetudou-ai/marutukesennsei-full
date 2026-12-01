@@ -24,7 +24,7 @@ import {
   updateAccountPlan,
   updateAccountProfile,
 } from '../api';
-import { ApplePaySheet } from './ApplePaySheet';
+import { ApplePaySheet, BillingCycle } from './ApplePaySheet';
 
 interface AccountPlanModalProps {
   user?: UserAccount;
@@ -100,10 +100,12 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     }
   };
 
-  const handleApplePayContract = async () => {
-    await updateAccountPlan('app_pro');
+  const handleApplePayContract = async (cycle: BillingCycle) => {
+    await updateAccountPlan('app_pro', cycle);
     await onReloadState();
-    onNotify('Apple Pay でのアプリ版プレミアム契約が完了しました！');
+    onNotify(
+      `Apple Pay でのアプリ版プレミアム（${cycle === 'yearly' ? '年額 ¥7,800' : '月額 ¥780'}）契約が完了しました！`
+    );
   };
 
   const handleDowngradeFree = async () => {
@@ -497,7 +499,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
       {showApplePay && (
         <ApplePaySheet
           planName={PLANS.app_pro.name}
-          priceText={PLANS.app_pro.priceLabel}
           onConfirm={handleApplePayContract}
           onClose={() => setShowApplePay(false)}
         />

@@ -106,13 +106,19 @@ export async function updateAccountProfile(payload: {
   return res.json();
 }
 
-export async function updateAccountPlan(plan: PlanId): Promise<{ user: UserAccount }> {
+export async function updateAccountPlan(
+  plan: PlanId,
+  billingCycle?: 'monthly' | 'yearly'
+): Promise<{ user: UserAccount }> {
   const res = await fetch(`${getBaseUrl()}/account/plan`, {
     method: 'PUT',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ plan }),
+    body: JSON.stringify({ plan, billingCycle }),
   });
-  if (!res.ok) throw new Error('プランの変更に失敗しました');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'プランの変更に失敗しました');
+  }
   return res.json();
 }
 
