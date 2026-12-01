@@ -9,6 +9,9 @@ import {
   Bell,
   X,
   CheckCircle,
+  User,
+  Crown,
+  Smartphone,
 } from 'lucide-react';
 import {
   createSchoolNote,
@@ -32,6 +35,8 @@ import { SchoolNotesTab } from './components/SchoolNotesTab';
 import { SettingsTab } from './components/SettingsTab';
 import { TeacherChatModal } from './components/TeacherChatModal';
 import { SimilarProblemModal } from './components/SimilarProblemModal';
+import { AccountPlanModal } from './components/AccountPlanModal';
+import { detectAppEnvironment, getEffectiveAccess } from './plans';
 
 type TabKey = 'prints' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
 
@@ -45,6 +50,9 @@ export function App() {
     redPenComment?: string;
   } | null>(null);
   const [similarTarget, setSimilarTarget] = useState<ProblemItem | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [liquidGlassPreview, setLiquidGlassPreview] = useState(false);
+  const [freeBannerDismissed, setFreeBannerDismissed] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [adviceLoading, setAdviceLoading] = useState(false);
   const [reminderBanner, setReminderBanner] = useState<string | null>(null);
@@ -56,11 +64,21 @@ export function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  const reloadState = async () => {
+    const data = await fetchAppState();
+    setState(data);
+  };
+
   useEffect(() => {
-    fetchAppState()
-      .then((data) => setState(data))
-      .catch((err) => console.error(err));
+    reloadState().catch((err) => console.error(err));
   }, []);
+
+  const appEnv = detectAppEnvironment();
+  const isLiquidGlassActive = appEnv.isApp || liquidGlassPreview;
+
+  useEffect(() => {
+    document.body.classList.toggle('app-liquid-glass', isLiquidGlassActive);
+  }, [isLiquidGlassActive]);
 
   // リマインダー監視（毎分チェック）
   useEffect(() => {
@@ -102,6 +120,16 @@ export function App() {
   }
 
   const unresolvedWrongCount = state.wrongBank.filter((w) => !w.resolved).length;
+  const access = getEffectiveAccess(state.user?.plan || 'free');
+
+  const requireProFeature = (featureName: string, action: () => void) => {
+    if (access.tier === 'pro') {
+      action();
+    } else {
+      showToast(`「${featureName}」はiPhoneアプリ版で解放されます！`);
+      setAccountModalOpen(true);
+    }
+  };
 
   const handleGenerateWeek = async () => {
     setGenerating(true);
@@ -242,57 +270,120 @@ export function App() {
       )}
 
       {/* ヘッダー（印刷時は非表示） */}
-      <header className="no-print bg-white border-b border-stone-200 sticky top-0 z-30">
+      <header className="no-print liquid-header bg-white border-b border-stone-200 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center font-maru font-bold text-xl shadow-xs">
-              丸
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#E63946] text-white flex items-center justify-center font-maru font-bold text-xl shadow-xs">
+                丸
+              </div>
+              <div>
+                <h1 className="text-lg font-extrabold text-stone-900 font-maru leading-tight flex items-center gap-2">
+                  丸つけ先生
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+                      access.tier === 'pro'
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'bg-stone-100 text-stone-600 border border-stone-200'
+                    }`}
+                  >
+                    {access.tier === 'pro' ? 'アプリ版 PRO' : 'ブラウザ無料版'}
+                  </span>
+                </h1>
+                <p className="text-xs text-stone-500">
+                  秋田県高校入試・模試連動 ／ {state.settings.grade}（{state.settings.difficulty}）
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-extrabold text-stone-900 font-maru leading-tight">
-                丸つけ先生
-              </h1>
-              <p className="text-xs text-stone-500">
-                秋田県高校入試・模試連動 ／ {state.settings.grade}（{state.settings.difficulty}）
-              </p>
-            </div>
+
+            <button
+              onClick={() => setAccountModalOpen(true)}
+              className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold cursor-pointer"
+            >
+              <User className="w-3.5 h-3.5 text-[#E63946]" />
+              {state.user?.id === 'guest' ? 'ログイン/プラン' : state.user?.displayName}
+            </button>
           </div>
 
-          <nav className="hidden md:flex flex-wrap gap-1.5">
-            {tabs.map((t) => {
-              const active = activeTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  onClick={() => {
-                    setActiveTab(t.key);
-                    if (t.key === 'advice' && !state.lastAdvice) {
-                      handleRefreshAdvice();
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                    active
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-stone-600 hover:bg-stone-100'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                  {typeof t.badge === 'number' && t.badge > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                        active ? 'bg-white text-rose-600' : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {t.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          <div className="hidden md:flex items-center gap-2">
+            <nav className="flex flex-wrap gap-1.5">
+              {tabs.map((t) => {
+                const active = activeTab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    onClick={() => {
+                      setActiveTab(t.key);
+                      if (t.key === 'advice' && !state.lastAdvice) {
+                        handleRefreshAdvice();
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#E63946] text-white shadow-xs'
+                        : 'text-stone-600 hover:bg-stone-100/80'
+                    }`}
+                  >
+                    {t.icon}
+                    <span>{t.label}</span>
+                    {typeof t.badge === 'number' && t.badge > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          active ? 'bg-white text-[#E63946]' : 'bg-rose-100 text-[#E63946]'
+                        }`}
+                      >
+                        {t.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <button
+              onClick={() => setAccountModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800 cursor-pointer shrink-0"
+            >
+              {access.tier === 'pro' ? (
+                <Crown className="w-3.5 h-3.5 text-amber-500" />
+              ) : (
+                <User className="w-3.5 h-3.5 text-[#E63946]" />
+              )}
+              <span>
+                {state.user?.id === 'guest' ? 'アカウント・プラン' : state.user?.displayName}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
+
+      {/* ブラウザ無料版バナー（アプリ版をおすすめ） */}
+      {access.tier === 'free' && !freeBannerDismissed && (
+        <div className="no-print bg-gradient-to-r from-rose-50 via-amber-50 to-sky-50 border-b border-rose-200 px-4 py-2.5">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-stone-800">
+              <Smartphone className="w-4 h-4 text-[#E63946] shrink-0" />
+              <span>
+                <strong>現在はブラウザ無料版（1日5問まで）</strong>です。iPhoneアプリ（Xcode / ホーム画面追加）を入れると<strong>Liquid Glass UI＆1,000問生成・赤ペンチャット・類題・月間成績表分析</strong>が解放されます！
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setAccountModalOpen(true)}
+                className="px-3 py-1 rounded-lg bg-[#E63946] text-white font-bold hover:bg-rose-700 cursor-pointer"
+              >
+                アプリ版・プランを見る
+              </button>
+              <button
+                onClick={() => setFreeBannerDismissed(true)}
+                className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* メインコンテンツ */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 pb-24 md:pb-6">
@@ -312,8 +403,12 @@ export function App() {
             wrongBank={state.wrongBank}
             settings={state.settings}
             onResolve={handleResolveWrong}
-            onOpenSimilar={(p) => setSimilarTarget(p)}
-            onOpenChat={(ctx) => setChatTarget(ctx)}
+            onOpenSimilar={(p) =>
+              requireProFeature('その場類題ジェネレーター', () => setSimilarTarget(p))
+            }
+            onOpenChat={(ctx) =>
+              requireProFeature('赤ペン先生に即質問', () => setChatTarget(ctx))
+            }
           />
         )}
 
@@ -345,6 +440,8 @@ export function App() {
         {activeTab === 'settings' && (
           <SettingsTab
             settings={state.settings}
+            maxDailyProblems={access.maxDailyProblems}
+            onOpenPlanModal={() => setAccountModalOpen(true)}
             onSaveSettings={handleSaveSettings}
             onTestReminder={() => triggerReminder(state.settings)}
           />
@@ -359,8 +456,24 @@ export function App() {
           onClose={() => setGradingTarget(null)}
           onSubmitGrade={handleSubmitGrade}
           onOverrideMark={handleOverrideMark}
-          onOpenChat={(ctx) => setChatTarget(ctx)}
-          onOpenSimilar={(p) => setSimilarTarget(p)}
+          onOpenChat={(ctx) =>
+            requireProFeature('赤ペン先生に即質問', () => setChatTarget(ctx))
+          }
+          onOpenSimilar={(p) =>
+            requireProFeature('その場類題ジェネレーター', () => setSimilarTarget(p))
+          }
+        />
+      )}
+
+      {accountModalOpen && (
+        <AccountPlanModal
+          user={state.user}
+          access={access}
+          liquidGlassPreview={liquidGlassPreview}
+          onToggleLiquidGlassPreview={setLiquidGlassPreview}
+          onClose={() => setAccountModalOpen(false)}
+          onReloadState={reloadState}
+          onNotify={showToast}
         />
       )}
 
@@ -381,8 +494,8 @@ export function App() {
         />
       )}
 
-      {/* iPhone / モバイル用ボトムナビゲーション */}
-      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 pb-[env(safe-area-inset-bottom)]">
+      {/* iPhone / モバイル用ボトムナビゲーション（Liquid Glass時はフローティングドック） */}
+      <nav className="no-print liquid-bottom-dock md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-6">
           {tabs.map((t) => {
             const active = activeTab === t.key;

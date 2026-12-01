@@ -311,3 +311,62 @@
     max-width: 950px;
   }
 }
+
+/* ============================================================
+   Apple Liquid Glass UI（iOS アプリ版用デザインシステム）
+   ============================================================ */
+body.app-liquid-glass {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(255, 214, 218, 0.72) 0%, transparent 44%),
+    radial-gradient(circle at 88% 18%, rgba(254, 232, 195, 0.68) 0%, transparent 46%),
+    radial-gradient(circle at 50% 88%, rgba(219, 234, 254, 0.72) 0%, transparent 50%),
+    linear-gradient(160deg, #f8fafc 0%, #f1f5f9 100%) !important;
+  background-attachment: fixed !important;
+}
+
+body.app-liquid-glass .liquid-header {
+  background: rgba(255, 255, 255, 0.56) !important;
+  backdrop-filter: blur(26px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(190%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75) !important;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+body.app-liquid-glass .liquid-bottom-dock {
+  left: 12px !important;
+  right: 12px !important;
+  bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+  padding-bottom: 0 !important;
+  border-radius: 26px !important;
+  background: rgba(255, 255, 255, 0.62) !important;
+  backdrop-filter: blur(28px) saturate(200%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(200%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow:
+    0 12px 34px rgba(15, 23, 42, 0.12),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+body.app-liquid-glass main .bg-white:not(.school-sheet) {
+  background: rgba(255, 255, 255, 0.64) !important;
+  backdrop-filter: blur(22px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
+  border-color: rgba(255, 255, 255, 0.82) !important;
+  box-shadow:
+    0 10px 30px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+}
+
+.liquid-glass-pill {
+  background: rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@media print {
+  body.app-liquid-glass {
+    background: white !important;
+  }
+}

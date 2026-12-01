@@ -10,6 +10,8 @@ const PERSONAS: { value: TeacherPersona; label: string; sample: string }[] = [
 
 interface SettingsTabProps {
   settings: StudySettings;
+  maxDailyProblems?: number;
+  onOpenPlanModal?: () => void;
   onSaveSettings: (next: StudySettings) => Promise<void>;
   onTestReminder: () => void;
 }
@@ -25,6 +27,8 @@ const PAPER_SIZES: { value: PaperSize; label: string; desc: string }[] = [
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
+  maxDailyProblems = 1000,
+  onOpenPlanModal,
   onSaveSettings,
   onTestReminder,
 }) => {
@@ -203,37 +207,60 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-stone-700 mb-1">
-                  1日のプリント問題数（最大1,000問）
+                  1日のプリント問題数（現在の上限：{maxDailyProblems.toLocaleString()}問）
                 </label>
                 <input
                   type="number"
                   min={1}
-                  max={1000}
-                  value={form.dailyProblemCount}
+                  max={maxDailyProblems}
+                  value={Math.min(form.dailyProblemCount, maxDailyProblems)}
                   onChange={(e) =>
                     setForm({
                       ...form,
-                      dailyProblemCount: Math.min(1000, Math.max(1, Number(e.target.value) || 5)),
+                      dailyProblemCount: Math.min(
+                        maxDailyProblems,
+                        Math.max(1, Number(e.target.value) || 5)
+                      ),
                     })
                   }
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
                 />
                 <div className="flex flex-wrap gap-1 mt-1.5">
-                  {[5, 10, 30, 100, 1000].map((cnt) => (
-                    <button
-                      type="button"
-                      key={cnt}
-                      onClick={() => setForm({ ...form, dailyProblemCount: cnt })}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold border cursor-pointer ${
-                        form.dailyProblemCount === cnt
-                          ? 'bg-rose-600 text-white border-rose-600'
-                          : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                      }`}
-                    >
-                      {cnt}問
-                    </button>
-                  ))}
+                  {[5, 10, 30, 100, 1000].map((cnt) => {
+                    const locked = cnt > maxDailyProblems;
+                    return (
+                      <button
+                        type="button"
+                        key={cnt}
+                        onClick={() => {
+                          if (locked) {
+                            onOpenPlanModal?.();
+                          } else {
+                            setForm({ ...form, dailyProblemCount: cnt });
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold border cursor-pointer ${
+                          locked
+                            ? 'bg-stone-100 text-stone-400 border-stone-200'
+                            : form.dailyProblemCount === cnt
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {cnt}問{locked ? ' 🔒' : ''}
+                      </button>
+                    );
+                  })}
                 </div>
+                {maxDailyProblems <= 5 && onOpenPlanModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenPlanModal}
+                    className="mt-1.5 text-[11px] font-bold text-[#E63946] underline cursor-pointer"
+                  >
+                    📱 アプリ版を入れると1,000問まで解放！
+                  </button>
+                )}
               </div>
             </div>
 

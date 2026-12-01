@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -42,83 +43,285 @@ const DEFAULT_SETTINGS = {
   teacherPersona: 'gentle',
 };
 
-function loadDb() {
-  if (fs.existsSync(DB_PATH)) {
-    try {
-      const raw = fs.readFileSync(DB_PATH, 'utf-8');
-      const parsed = JSON.parse(raw);
-      parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
-      return parsed;
-    } catch (e) {
-      console.error('Failed to parse db.json, reinitializing:', e);
-    }
-  }
+function createAccountWorkspace(studentName = '学習者') {
+  const settings = { ...DEFAULT_SETTINGS, studentName };
   const initialPrints = buildWeeklyProblems({
-    grade: DEFAULT_SETTINGS.grade,
-    difficulty: DEFAULT_SETTINGS.difficulty,
-    subjects: DEFAULT_SETTINGS.subjects,
-    dailyProblemCount: DEFAULT_SETTINGS.dailyProblemCount,
-    includeElementaryEnglish: DEFAULT_SETTINGS.includeElementaryEnglish,
+    grade: settings.grade,
+    difficulty: settings.difficulty,
+    subjects: settings.subjects,
+    dailyProblemCount: settings.dailyProblemCount,
+    includeElementaryEnglish: settings.includeElementaryEnglish,
   });
-  const initial = {
-    settings: DEFAULT_SETTINGS,
+  return {
+    settings,
     weeklyPrints: initialPrints,
     wrongBank: [],
     schoolNotes: [],
     lastAdvice: null,
   };
-  saveDb(initial);
+}
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, stored) {
+  const [salt, hash] = (stored || '').split(':');
+  if (!salt || !hash) return false;
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(derived, 'hex'));
+}
+
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    role: u.role,
+    plan: u.plan,
+    createdAt: u.createdAt,
+  };
+}
+
+function loadStore() {
+  if (fs.existsSync(DB_PATH)) {
+    try {
+      const raw = fs.readFileSync(DB_PATH, 'utf-8');
+      const parsed = JSON.parse(raw);
+
+      // 既にマルチアカウント形式の場合
+      if (parsed.users && parsed.workspaces) {
+        return parsed;
+      }
+
+      // 旧シングルユーザー形式からの自動移行
+      const defaultUser = {
+        id: 'guest',
+        username: 'guest',
+        displayName: parsed.settings?.studentName || 'ゲスト学習者',
+        role: 'student',
+        plan: 'free',
+        passwordHash: '',
+        createdAt: new Date().toISOString(),
+      };
+      const migrated = {
+        users: [defaultUser],
+        sessions: {},
+        workspaces: {
+          guest: {
+            settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+            weeklyPrints: parsed.weeklyPrints || [],
+            wrongBank: parsed.wrongBank || [],
+            schoolNotes: parsed.schoolNotes || [],
+            lastAdvice: parsed.lastAdvice || null,
+          },
+        },
+      };
+      saveStore(migrated);
+      return migrated;
+    } catch (e) {
+      console.error('Failed to parse db.json, reinitializing:', e);
+    }
+  }
+
+  const defaultUser = {
+    id: 'guest',
+    username: 'guest',
+    displayName: 'ゲスト学習者',
+    role: 'student',
+    plan: 'free',
+    passwordHash: '',
+    createdAt: new Date().toISOString(),
+  };
+  const initial = {
+    users: [defaultUser],
+    sessions: {},
+    workspaces: {
+      guest: createAccountWorkspace('学習者'),
+    },
+  };
+  saveStore(initial);
   return initial;
 }
 
-function saveDb(state) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(state, null, 2), 'utf-8');
+function saveStore(store) {
+  fs.writeFileSync(DB_PATH, JSON.stringify(store, null, 2), 'utf-8');
+}
+
+function resolveUser(req, store) {
+  const token = req.headers['x-auth-token'];
+  let userId = token && store.sessions[token] ? store.sessions[token] : 'guest';
+  let user = store.users.find((u) => u.id === userId);
+  if (!user) {
+    user = store.users[0];
+    userId = user.id;
+  }
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = createAccountWorkspace(user.displayName);
+  }
+  store.workspaces[userId].settings = {
+    ...DEFAULT_SETTINGS,
+    ...(store.workspaces[userId].settings || {}),
+  };
+  return { user, db: store.workspaces[userId] };
+}
+
+function isProActive(req, user) {
+  const isAppHeader = req.headers['x-app-env'] === 'app';
+  return isAppHeader || user.plan === 'family_pro';
 }
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
 
-app.get('/api/state', (_req, res) => {
-  const db = loadDb();
-  res.json(db);
+// ================= アカウント・プラン API =================
+
+app.post('/api/auth/register', (req, res) => {
+  const store = loadStore();
+  const { username, password, displayName, role } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  if (!cleanUser || !password || String(password).length < 4) {
+    return res.status(400).json({ error: 'ユーザーIDと4文字以上のパスワードを入力してください' });
+  }
+  if (store.users.some((u) => u.username === cleanUser)) {
+    return res.status(409).json({ error: 'このユーザーIDはすでに登録されています' });
+  }
+
+  const newUser = {
+    id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    username: cleanUser,
+    displayName: String(displayName || cleanUser).trim(),
+    role: ['student', 'parent', 'teacher'].includes(role) ? role : 'student',
+    plan: 'free',
+    passwordHash: hashPassword(String(password)),
+    createdAt: new Date().toISOString(),
+  };
+
+  store.users.push(newUser);
+  store.workspaces[newUser.id] = createAccountWorkspace(newUser.displayName);
+  const token = crypto.randomBytes(24).toString('hex');
+  store.sessions[token] = newUser.id;
+  saveStore(store);
+
+  res.json({ token, user: sanitizeUser(newUser) });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const store = loadStore();
+  const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const user = store.users.find((u) => u.username === cleanUser);
+  if (!user || !user.passwordHash || !verifyPassword(String(password || ''), user.passwordHash)) {
+    return res.status(401).json({ error: 'ユーザーIDまたはパスワードが正しくありません' });
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  store.sessions[token] = user.id;
+  saveStore(store);
+
+  res.json({ token, user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const store = loadStore();
+  const token = req.headers['x-auth-token'];
+  if (token && store.sessions[token]) {
+    delete store.sessions[token];
+    saveStore(store);
+  }
+  res.json({ ok: true });
+});
+
+app.put('/api/account/profile', (req, res) => {
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
+  const { displayName, role } = req.body || {};
+  if (displayName) {
+    user.displayName = String(displayName).trim();
+    db.settings.studentName = user.displayName;
+  }
+  if (['student', 'parent', 'teacher'].includes(role)) {
+    user.role = role;
+  }
+  saveStore(store);
+  res.json({ user: sanitizeUser(user), settings: db.settings });
+});
+
+app.put('/api/account/plan', (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  const { plan } = req.body || {};
+  if (!['free', 'app_pro', 'family_pro'].includes(plan)) {
+    return res.status(400).json({ error: '不正なプランです' });
+  }
+  user.plan = plan;
+  saveStore(store);
+  res.json({ user: sanitizeUser(user) });
+});
+
+// ================= アプリ状態・学習 API =================
+
+app.get('/api/state', (req, res) => {
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
+  res.json({
+    user: sanitizeUser(user),
+    ...db,
+  });
 });
 
 app.put('/api/settings', (req, res) => {
-  const db = loadDb();
-  db.settings = { ...db.settings, ...req.body };
-  saveDb(db);
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
+  const incoming = { ...req.body };
+  // ブラウザ無料版の場合は1日最大5問に制限
+  if (!isProActive(req, user) && incoming.dailyProblemCount > 5) {
+    incoming.dailyProblemCount = 5;
+  }
+  db.settings = { ...db.settings, ...incoming };
+  saveStore(store);
   res.json({ settings: db.settings });
 });
 
 app.post('/api/prints/generate-week', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
   if (req.body?.settings) {
     db.settings = { ...db.settings, ...req.body.settings };
   }
+  const effectiveSettings = {
+    ...db.settings,
+    dailyProblemCount: isProActive(req, user)
+      ? Math.min(1000, Math.max(1, Number(db.settings.dailyProblemCount) || 5))
+      : Math.min(5, Math.max(1, Number(db.settings.dailyProblemCount) || 5)),
+  };
+
   const { source, prints } = await generateWeeklyPrints({
-    settings: db.settings,
+    settings: effectiveSettings,
     schoolNotes: db.schoolNotes,
     wrongBank: db.wrongBank,
   });
   db.weeklyPrints = prints;
-  saveDb(db);
+  saveStore(store);
   res.json({ source, weeklyPrints: db.weeklyPrints });
 });
 
 app.post('/api/prints/:id/mark-printed', (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const print = db.weeklyPrints.find((p) => p.id === req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
   if (print.status === '未印刷') {
     print.status = '印刷済み';
   }
-  saveDb(db);
+  saveStore(store);
   res.json({ print });
 });
 
 app.post('/api/prints/:id/grade', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const print = db.weeklyPrints.find((p) => p.id === req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
 
@@ -142,7 +345,6 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   print.redPenAnnotations = grading.redPenAnnotations || [];
   print.gradingResults = grading.results;
 
-  // ×と△の問題をwrongBank（週間まちがい問題集）へ登録
   for (const r of grading.results) {
     if (r.mark === '△' || r.mark === '×') {
       const prob = print.problems.find((p) => p.id === r.problemId);
@@ -178,12 +380,13 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     }
   }
 
-  saveDb(db);
+  saveStore(store);
   res.json({ print, wrongBank: db.wrongBank, source: grading.source });
 });
 
 app.patch('/api/prints/:id/grade-item', (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const print = db.weeklyPrints.find((p) => p.id === req.params.id);
   if (!print || !print.gradingResults) {
     return res.status(404).json({ error: 'Graded print not found' });
@@ -215,6 +418,7 @@ app.patch('/api/prints/:id/grade-item', (req, res) => {
           problem: prob,
           originalPrintId: print.id,
           originalDate: print.dateStr,
+          createdAt: new Date().toISOString(),
           mark,
           reason: item.reason,
           isHandwritingIssue: mark === '△',
@@ -225,22 +429,24 @@ app.patch('/api/prints/:id/grade-item', (req, res) => {
     }
   }
 
-  saveDb(db);
+  saveStore(store);
   res.json({ print, wrongBank: db.wrongBank });
 });
 
 app.post('/api/wrong-bank/:id/resolve', (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const item = db.wrongBank.find((w) => w.id === req.params.id);
   if (!item) return res.status(404).json({ error: 'Wrong item not found' });
   item.reviewedCount += 1;
   item.resolved = Boolean(req.body?.resolved ?? true);
-  saveDb(db);
+  saveStore(store);
   res.json({ item, wrongBank: db.wrongBank });
 });
 
 app.post('/api/school-notes', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const { subject, title, memo, imageDataUrl } = req.body || {};
   const analysis = await analyzeSchoolNote({
     subject: subject || '算数・数学',
@@ -262,19 +468,21 @@ app.post('/api/school-notes', async (req, res) => {
   };
 
   db.schoolNotes.unshift(note);
-  saveDb(db);
+  saveStore(store);
   res.json({ note, schoolNotes: db.schoolNotes, source: analysis.source });
 });
 
 app.delete('/api/school-notes/:id', (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   db.schoolNotes = db.schoolNotes.filter((n) => n.id !== req.params.id);
-  saveDb(db);
+  saveStore(store);
   res.json({ schoolNotes: db.schoolNotes });
 });
 
-app.post('/api/advice', async (_req, res) => {
-  const db = loadDb();
+app.post('/api/advice', async (req, res) => {
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const advice = await generatePersonalizedAdvice({
     settings: db.settings,
     weeklyPrints: db.weeklyPrints,
@@ -282,12 +490,13 @@ app.post('/api/advice', async (_req, res) => {
     schoolNotes: db.schoolNotes,
   });
   db.lastAdvice = advice;
-  saveDb(db);
+  saveStore(store);
   res.json({ advice });
 });
 
 app.post('/api/problems/similar', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const { problem } = req.body || {};
   if (!problem) return res.status(400).json({ error: 'problem is required' });
   const result = await generateSimilarProblems({ problem, settings: db.settings });
@@ -295,7 +504,8 @@ app.post('/api/problems/similar', async (req, res) => {
 });
 
 app.post('/api/chat-question', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const { problem, studentAnswerRead, redPenComment, question, history } = req.body || {};
   if (!problem || !question) {
     return res.status(400).json({ error: 'problem and question are required' });
@@ -312,7 +522,8 @@ app.post('/api/chat-question', async (req, res) => {
 });
 
 app.get('/api/monthly-report', async (req, res) => {
-  const db = loadDb();
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
   const targetMonth = typeof req.query.month === 'string' ? req.query.month : undefined;
   const report = await buildMonthlyReport({ db, targetMonth });
   res.json({ monthly_report: report });
