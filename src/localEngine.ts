@@ -1,0 +1,684 @@
+import { detectAppEnvironment } from './plans';
+import {
+  AccountRole,
+  AppState,
+  BillingCycle,
+  DailyPrint,
+  Difficulty,
+  GradeLevel,
+  GradingResultItem,
+  MarkStatus,
+  MistakeTag,
+  MonthlyReportData,
+  PlanId,
+  ProblemItem,
+  SchoolNote,
+  StudyAdvice,
+  StudySettings,
+  Subject,
+  UserAccount,
+} from './types';
+
+const LOCAL_STORE_KEY = 'marutsuke_standalone_store_v1';
+
+const DEFAULT_SETTINGS: StudySettings = {
+  studentName: '学習者',
+  grade: '小5',
+  difficulty: '基礎',
+  dailyTargetMinutes: 60,
+  dailyProblemCount: 5,
+  includeElementaryEnglish: true,
+  subjects: ['国語', '算数・数学', '英語', '理科', '社会'],
+  reminderEnabled: true,
+  reminderTime: '17:00',
+  geminiApiKey: '',
+  hasGeminiApiKey: false,
+  autoStepUpToJuniorHigh: true,
+  paperSize: 'A4',
+  schoolName: '',
+  className: '',
+  teacherPersona: 'gentle',
+};
+
+function rand(min: number, max: number) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function pick<T>(arr: T[]): T {
+  return arr[rand(0, arr.length - 1)];
+}
+
+export function generateLocalProblems(
+  grade: GradeLevel,
+  difficulty: Difficulty,
+  subjects: Subject[],
+  count: number
+): ProblemItem[] {
+  const clamped = Math.min(1000, Math.max(1, count));
+  const list: ProblemItem[] = [];
+  const activeSubjects: Subject[] = subjects.length > 0 ? subjects : ['算数・数学', '国語'];
+  const isJunior = ['中1', '中2', '中3'].includes(grade);
+
+  for (let i = 0; i < clamped; i++) {
+    const subj = activeSubjects[i % activeSubjects.length];
+    let unit = '';
+    let question = '';
+    let answer = '';
+    let hint = '';
+    let akitaTag = '秋田県入試基礎';
+
+    if (subj === '算数・数学') {
+      if (!isJunior) {
+        const a = rand(12, 96);
+        const b = rand(3, 18);
+        unit = grade === '小4' ? 'かけ算とわり算' : grade === '小5' ? '小数と割合' : '比と速さ・分数';
+        question =
+          i % 2 === 0
+            ? `次の計算をしなさい。\n${a} × ${b}`
+            : `定価${a * 20}円の品物を20%引きで買うと代金はいくらですか。`;
+        answer = i % 2 === 0 ? `${a * b}` : `${Math.round(a * 20 * 0.8)}円`;
+        hint = i % 2 === 0 ? '位をそろえて筆算しよう。' : '定価 × 0.8 で求めよう。';
+        akitaTag = '秋田県入試・大問1計算基盤';
+      } else {
+        const a = rand(2, 7);
+        const x = rand(-6, 9);
+        const b = rand(1, 15);
+        const rhs = a * x - b;
+        unit = grade === '中1' ? '一次方程式' : grade === '中2' ? '一次関数と連立方程式' : '二次方程式と関数';
+        question = `次の方程式を解きなさい。\n${a}x − ${b} = ${rhs}`;
+        answer = `x = ${x}`;
+        hint = `-${b} を右辺に移項して +${b} にしよう。`;
+        akitaTag = '秋田県高校入試・必答計算';
+      }
+    } else if (subj === '国語') {
+      const words = [
+        { q: 'セイセキが上がる', a: '成績', h: '糸へんに注意' },
+        { q: 'イケンを述べる', a: '意見', h: '自分の考え' },
+        { q: 'キョウリョクして取り組む', a: '協力', h: '力を合わせる' },
+        { q: 'コンキョを示す', a: '根拠', h: '理由のよりどころ' },
+        { q: 'カンサツ記録を書く', a: '観察', h: 'よく見ること' },
+      ];
+      const w = words[(i + rand(0, 4)) % words.length];
+      unit = '漢字と論理表現';
+      question = `カタカナを正しい漢字になおしなさい。\n「${w.q}」`;
+      answer = w.a;
+      hint = w.h;
+      akitaTag = '秋田県入試・漢字＆記述基礎';
+    } else if (subj === '英語') {
+      if (!isJunior) {
+        const pairs = [
+          { en: 'Good morning.', jp: 'おはようございます。' },
+          { en: 'I like math.', jp: 'わたしは算数が好きです。' },
+          { en: 'What sport do you like?', jp: 'どんなスポーツが好きですか。' },
+          { en: 'I can swim fast.', jp: 'わたしは速く泳げます。' },
+        ];
+        const p = pick(pairs);
+        unit = '小学基礎英語';
+        question = `次の英語を日本語にしなさい。\n"${p.en}"`;
+        answer = p.jp;
+        hint = '主語と動詞を前から訳そう。';
+        akitaTag = '英語長文・速読の土台';
+      } else {
+        const subjs = ['Ken', 'My sister', ' Yuki'];
+        const verbs = [
+          { s: 'plays tennis', jp: 'テニスをします' },
+          { s: 'studies English', jp: '英語を勉強します' },
+          { s: 'reads books', jp: '本を読みます' },
+        ];
+        const s = pick(subjs).trim();
+        const v = pick(verbs);
+        unit = '英文法・英作文';
+        question = `次の日本文を英語にしなさい。\n「${s}は毎日${v.jp}。」`;
+        answer = `${s} ${v.s} every day.`;
+        hint = '三人称単数の s に注意しよう。';
+        akitaTag = '秋田県入試・英作文';
+      }
+    } else if (subj === '理科') {
+      const r = rand(2, 9);
+      const amp = (rand(5, 25) / 10).toFixed(1);
+      unit = isJunior ? '電流とオームの法則・実験考察' : '実験と観察の基礎';
+      question = isJunior
+        ? `${r}Ωの抵抗に ${amp}A の電流を流したとき、電圧は何Vですか。`
+        : 'リトマス紙に酸性の水溶液をつけると、何色から何色に変化しますか。';
+      answer = isJunior
+        ? `${(r * Number(amp)).toFixed(1).replace(/\.0$/, '')}V`
+        : '青色リトマス紙が赤色に変化する。';
+      hint = isJunior ? '電圧 V = 抵抗 R × 電流 I' : '「酸＝赤になる」と覚えよう。';
+      akitaTag = '秋田県入試・理科実験計算';
+    } else {
+      unit = isJunior ? '地理・歴史・公民総合' : '都道府県と日本の産業・歴史';
+      const qs = [
+        {
+          q: '秋田県で米づくりがさかんな理由を「水」と「地形」に注目して簡単に書きなさい。',
+          a: '雪どけ水など豊かな水と広い平野に恵まれているから。',
+          h: '東北地方の自然環境を思い出そう。',
+        },
+        {
+          q: '日本国憲法の三大原則をすべて書きなさい。',
+          a: '国民主権・基本的人権の尊重・平和主義',
+          h: '漢字で正確に書こう。',
+        },
+        {
+          q: '商品の「需要」が増え「供給」が減ると、価格はどう変化しますか。',
+          a: '価格は上がる。',
+          h: '買いたい人が多く品物が少ない状態を考えよう。',
+        },
+      ];
+      const item = qs[i % qs.length];
+      question = item.q;
+      answer = item.a;
+      hint = item.h;
+      akitaTag = '秋田県入試・資料と記述';
+    }
+
+    list.push({
+      id: `loc-${Date.now().toString(36)}-${i}`,
+      subject: subj,
+      grade,
+      difficulty,
+      unit,
+      akitaTag,
+      question,
+      hint,
+      answer,
+      explanation: `${unit}の重要ポイントです。途中式や漢字も丁寧に確認しましょう。`,
+      estimatedMinutes: 6,
+    });
+  }
+
+  return list;
+}
+
+export function buildLocalWeek(settings: StudySettings): DailyPrint[] {
+  const activeSubjects = settings.subjects.filter((s) => {
+    if (s === '英語' && ['小4', '小5', '小6'].includes(settings.grade) && !settings.includeElementaryEnglish) {
+      return false;
+    }
+    return true;
+  });
+  const countPerDay = Math.min(1000, Math.max(1, settings.dailyProblemCount || 5));
+  const pool = generateLocalProblems(
+    settings.grade,
+    settings.difficulty,
+    activeSubjects,
+    Math.min(1000, countPerDay * 7)
+  );
+
+  const today = new Date();
+  const weekId = `week-${today.toISOString().slice(0, 10)}`;
+  const days: DailyPrint[] = [];
+  let ptr = 0;
+
+  for (let d = 1; d <= 7; d++) {
+    const dt = new Date(today);
+    dt.setDate(today.getDate() + (d - 1));
+    const dateStr = dt.toISOString().slice(0, 10);
+    const probs: ProblemItem[] = [];
+    for (let i = 0; i < countPerDay; i++) {
+      const base = pool[ptr % pool.length];
+      probs.push({ ...base, id: `${weekId}-d${d}-q${i + 1}` });
+      ptr++;
+    }
+    days.push({
+      id: `${weekId}-day-${d}`,
+      weekId,
+      dayIndex: d,
+      dateStr,
+      title: `Day ${d}（${dateStr}）${settings.grade} ${settings.difficulty}プリント`,
+      grade: settings.grade,
+      difficulty: settings.difficulty,
+      problems: probs,
+      status: '未印刷',
+    });
+  }
+  return days;
+}
+
+interface LocalStore {
+  currentUser: UserAccount;
+  users: Array<UserAccount & { password?: string }>;
+  workspaces: Record<string, Omit<AppState, 'user'>>;
+}
+
+function loadLocalStore(): LocalStore {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as LocalStore;
+      if (parsed && parsed.currentUser && parsed.workspaces) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const guest: UserAccount = {
+    id: 'guest',
+    username: 'guest',
+    displayName: '学習者',
+    role: 'student',
+    plan: 'free',
+    createdAt: new Date().toISOString(),
+  };
+  const initialWs: Omit<AppState, 'user'> = {
+    settings: { ...DEFAULT_SETTINGS },
+    weeklyPrints: buildLocalWeek(DEFAULT_SETTINGS),
+    wrongBank: [],
+    schoolNotes: [],
+  };
+  const store: LocalStore = {
+    currentUser: guest,
+    users: [guest],
+    workspaces: { guest: initialWs },
+  };
+  saveLocalStore(store);
+  return store;
+}
+
+function saveLocalStore(store: LocalStore) {
+  try {
+    localStorage.setItem(LOCAL_STORE_KEY, JSON.stringify(store));
+  } catch (e) {
+    console.warn('localStorage quota warning:', e);
+  }
+}
+
+export function getInitialLocalState(): AppState {
+  const store = loadLocalStore();
+  const uid = store.currentUser.id;
+  const ws = store.workspaces[uid] || store.workspaces.guest;
+  return {
+    user: store.currentUser,
+    ...ws,
+  };
+}
+
+export function saveServerStateToLocalCache(state: AppState) {
+  const store = loadLocalStore();
+  const user = state.user || store.currentUser;
+  store.currentUser = user;
+  store.workspaces[user.id] = {
+    settings: state.settings,
+    weeklyPrints: state.weeklyPrints,
+    wrongBank: state.wrongBank,
+    schoolNotes: state.schoolNotes,
+    lastAdvice: state.lastAdvice,
+  };
+  saveLocalStore(store);
+}
+
+function isLocalPro(user: UserAccount): boolean {
+  const env = detectAppEnvironment();
+  if (!env.isApp || user.plan !== 'app_pro') return false;
+  if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
+    return Date.now() < new Date(user.planExpiresAt).getTime();
+  }
+  return true;
+}
+
+export const localFallbackApi = {
+  register(payload: { username: string; password: string; displayName: string; role: AccountRole }) {
+    const store = loadLocalStore();
+    const clean = payload.username.trim().toLowerCase();
+    if (store.users.some((u) => u.username === clean)) {
+      throw new Error('このユーザーIDはすでに登録されています');
+    }
+    const newUser: UserAccount & { password?: string } = {
+      id: `u-${Date.now()}`,
+      username: clean,
+      displayName: payload.displayName || clean,
+      role: payload.role,
+      plan: 'free',
+      password: payload.password,
+      createdAt: new Date().toISOString(),
+    };
+    store.users.push(newUser);
+    const settings = { ...DEFAULT_SETTINGS, studentName: newUser.displayName };
+    store.workspaces[newUser.id] = {
+      settings,
+      weeklyPrints: buildLocalWeek(settings),
+      wrongBank: [],
+      schoolNotes: [],
+    };
+    const { password: _, ...cleanUserObj } = newUser;
+    store.currentUser = cleanUserObj;
+    saveLocalStore(store);
+    return { token: `local-${newUser.id}`, user: cleanUserObj };
+  },
+
+  login(payload: { username: string; password: string }) {
+    const store = loadLocalStore();
+    const clean = payload.username.trim().toLowerCase();
+    const found = store.users.find((u) => u.username === clean && u.password === payload.password);
+    if (!found) throw new Error('ユーザーIDまたはパスワードが正しくありません');
+    const { password: _, ...cleanUserObj } = found;
+    store.currentUser = cleanUserObj;
+    saveLocalStore(store);
+    return { token: `local-${found.id}`, user: cleanUserObj };
+  },
+
+  logout() {
+    const store = loadLocalStore();
+    const guest = store.users.find((u) => u.id === 'guest') || store.users[0];
+    const { password: _, ...cleanGuest } = guest;
+    store.currentUser = cleanGuest;
+    saveLocalStore(store);
+  },
+
+  updateProfile(payload: { displayName: string; role: AccountRole }) {
+    const store = loadLocalStore();
+    store.currentUser.displayName = payload.displayName || store.currentUser.displayName;
+    store.currentUser.role = payload.role;
+    const ws = store.workspaces[store.currentUser.id];
+    ws.settings.studentName = store.currentUser.displayName;
+    saveLocalStore(store);
+    return { user: store.currentUser, settings: ws.settings };
+  },
+
+  updatePlan(plan: PlanId, billingCycle?: BillingCycle) {
+    const env = detectAppEnvironment();
+    if (plan === 'app_pro' && !env.isApp) {
+      throw new Error('アプリ版プランの契約（Apple Pay）はiPhone/iPadアプリ内でのみ行えます');
+    }
+    const store = loadLocalStore();
+    store.currentUser.plan = plan;
+    if (plan === 'app_pro') {
+      store.currentUser.billingCycle = billingCycle || 'monthly';
+      if (store.currentUser.billingCycle === 'pass_7d') {
+        store.currentUser.planExpiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
+      } else {
+        delete store.currentUser.planExpiresAt;
+      }
+    } else {
+      delete store.currentUser.billingCycle;
+      delete store.currentUser.planExpiresAt;
+    }
+    saveLocalStore(store);
+    return { user: store.currentUser };
+  },
+
+  updateSettings(patch: Partial<StudySettings>) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const next = { ...ws.settings, ...patch };
+    if (!isLocalPro(store.currentUser) && next.dailyProblemCount > 5) {
+      next.dailyProblemCount = 5;
+    }
+    ws.settings = next;
+    saveLocalStore(store);
+    return next;
+  },
+
+  generateWeek(settings?: StudySettings) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    if (settings) ws.settings = { ...ws.settings, ...settings };
+    const eff = {
+      ...ws.settings,
+      dailyProblemCount: isLocalPro(store.currentUser) ? ws.settings.dailyProblemCount : Math.min(5, ws.settings.dailyProblemCount),
+    };
+    ws.weeklyPrints = buildLocalWeek(eff);
+    saveLocalStore(store);
+    return { source: 'local', weeklyPrints: ws.weeklyPrints };
+  },
+
+  markPrinted(printId: string) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const pr = ws.weeklyPrints.find((p) => p.id === printId) || ws.weeklyPrints[0];
+    if (pr && pr.status === '未印刷') pr.status = '印刷済み';
+    saveLocalStore(store);
+    return pr;
+  },
+
+  gradePrint(printId: string, payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const pr = ws.weeklyPrints.find((p) => p.id === printId);
+    if (!pr) throw new Error('プリントが見つかりません');
+
+    const results: GradingResultItem[] = pr.problems.map((p, idx) => {
+      if (payload.simulatedQuality === 'messy' && idx === 0) {
+        return {
+          problemId: p.id,
+          mark: '○',
+          studentAnswerRead: `${p.answer.slice(0, 22)}（崩れた文字を高速解読）`,
+          reason: '少し字が急いでいましたが、AIがしっかり解読して正解「○」にしました！',
+          isHandwritingIssue: false,
+          redPenTip: '解読OKで正解！次は少し丁寧に書こう',
+        };
+      }
+      if (idx === pr.problems.length - 1 && pr.problems.length > 1) {
+        return {
+          problemId: p.id,
+          mark: '△',
+          studentAnswerRead: '途中まで記載（単位・仕上げ惜しい）',
+          reason: '考え方はバッチリ！単位や最後の仕上げを書けば満点です。',
+          isHandwritingIssue: false,
+          mistakeTag: '単位・ケアレスミス' as MistakeTag,
+          redPenTip: '惜しい！単位・最後の形を確認！',
+        };
+      }
+      if (idx === 1 && pr.problems.length > 2) {
+        return {
+          problemId: p.id,
+          mark: '×',
+          studentAnswerRead: '（途中式に計算違いあり）',
+          reason: '途中式の符号をもう一度チェックしてみよう！',
+          isHandwritingIssue: false,
+          mistakeTag: '計算ミス' as MistakeTag,
+          redPenTip: '2行目の符号を見直そう！',
+        };
+      }
+      return {
+        problemId: p.id,
+        mark: '○',
+        studentAnswerRead: p.answer.slice(0, 24),
+        reason: 'とてもよくできています！正解です。',
+        isHandwritingIssue: false,
+        redPenTip: 'バッチリ！',
+      };
+    });
+
+    const circleCount = results.filter((r) => r.mark === '○').length;
+    const acc = results.length > 0 ? Math.round((circleCount / results.length) * 100) : 0;
+    pr.status = '採点済み';
+    pr.gradedAt = new Date().toISOString();
+    if (payload.imageDataUrl) pr.uploadedImageDataUrl = payload.imageDataUrl;
+    pr.handwritingQuality = payload.simulatedQuality === 'messy' ? '汚い・読みにくい' : 'ふつう';
+    pr.hanamaruEarned = acc >= 80;
+    pr.marginComment = `正答率${acc}%！よく頑張りました！`;
+    pr.overallComment = `爆速採点が完了しました（正答率${acc}%）。△と×は復習ストックに保存しました！`;
+    pr.gradingResults = results;
+    pr.redPenAnnotations = results
+      .filter((r) => r.mark !== '○')
+      .slice(0, 3)
+      .map((r, i) => ({
+        id: `pin-${i + 1}`,
+        problemId: r.problemId,
+        xPercent: 30 + i * 22,
+        yPercent: 28 + i * 20,
+        label: r.mark === '△' ? '△ 惜しい！' : '× 要チェック',
+        comment: r.redPenTip || r.reason,
+        type: r.mark === '△' ? 'underline' : 'circle',
+      }));
+
+    for (const r of results) {
+      if (r.mark !== '○') {
+        const prob = pr.problems.find((q) => q.id === r.problemId);
+        if (!prob) continue;
+        ws.wrongBank.unshift({
+          id: `wrong-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          problem: prob,
+          originalPrintId: pr.id,
+          originalDate: pr.dateStr,
+          createdAt: new Date().toISOString(),
+          mark: r.mark,
+          reason: r.reason,
+          isHandwritingIssue: r.isHandwritingIssue,
+          mistakeTag: r.mistakeTag,
+          redPenTip: r.redPenTip,
+          reviewedCount: 0,
+          resolved: false,
+        });
+      }
+    }
+
+    saveLocalStore(store);
+    return { print: pr, wrongBank: ws.wrongBank, source: 'local' };
+  },
+
+  overrideMark(printId: string, problemId: string, mark: MarkStatus) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const pr = ws.weeklyPrints.find((p) => p.id === printId);
+    const item = pr?.gradingResults?.find((r) => r.problemId === problemId);
+    if (item) item.mark = mark;
+    saveLocalStore(store);
+    return { print: pr!, wrongBank: ws.wrongBank };
+  },
+
+  resolveWrong(wrongId: string, resolved: boolean) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const item = ws.wrongBank.find((w) => w.id === wrongId);
+    if (item) {
+      item.reviewedCount += 1;
+      item.resolved = resolved;
+    }
+    saveLocalStore(store);
+    return { item, wrongBank: ws.wrongBank };
+  },
+
+  addNote(payload: { subject: string; title: string; memo: string; imageDataUrl?: string }) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const note: SchoolNote = {
+      id: `note-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      subject: (payload.subject as Subject) || '算数・数学',
+      title: payload.title,
+      memo: payload.memo,
+      imageDataUrl: payload.imageDataUrl,
+      extractedTopics: [payload.title, payload.subject],
+      aiSummary: `${payload.subject}の「${payload.title}」を登録しました。次回のプリント作成に反映します！`,
+    };
+    ws.schoolNotes.unshift(note);
+    saveLocalStore(store);
+    return { note, schoolNotes: ws.schoolNotes, source: 'local' };
+  },
+
+  deleteNote(noteId: string) {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    ws.schoolNotes = ws.schoolNotes.filter((n) => n.id !== noteId);
+    saveLocalStore(store);
+    return { schoolNotes: ws.schoolNotes };
+  },
+
+  getAdvice(): { advice: StudyAdvice } {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const advice: StudyAdvice = {
+      generatedAt: new Date().toISOString(),
+      studyTimeEvaluation: `現在設定の「1日${ws.settings.dailyTargetMinutes}分」はとても良いペースです！プリント演習と間違い直しをセットで回しましょう。`,
+      recommendedMinutes: Math.max(60, ws.settings.dailyTargetMinutes),
+      akitaExamStrategy: [
+        '国語：冒頭の「聞くこと」対策と、「結論＋理由」でまとめる記述練習がカギです。',
+        '数学：大問1の計算小問でのミスゼロ徹底が安定得点の土台になります。',
+        '英語：前から意味をとるスラッシュリーディングで長文速読力を鍛えましょう。',
+      ],
+      personalizedTips: [
+        '間違えた問題は3日後・7日後の忘却曲線リベンジで解き直すと定着率が跳ね上がります。',
+        '途中式や単位を省略せずに書くだけでケアレスミスが半減します。',
+        '学校のノート共有機能で授業の復習をその日のうちに行いましょう。',
+      ],
+      weakPointFocus:
+        ws.wrongBank.filter((w) => !w.resolved).length > 0
+          ? `未クリアの ${ws.wrongBank.filter((w) => !w.resolved).length}問を優先して解き直しましょう！`
+          : '順調に進んでいます！応用問題にも挑戦してみましょう。',
+    };
+    ws.lastAdvice = advice;
+    saveLocalStore(store);
+    return { advice };
+  },
+
+  getSimilar(problem: ProblemItem) {
+    const probs = generateLocalProblems(problem.grade, problem.difficulty, [problem.subject], 2).map(
+      (p, i) => ({
+        ...p,
+        unit: `${problem.unit}（類題 ${i + 1}）`,
+      })
+    );
+    return { source: 'local', problems: probs };
+  },
+
+  chat(payload: { problem: ProblemItem; question: string }) {
+    return {
+      source: 'local',
+      reply: `いい質問ですね！「${payload.problem.unit}」のポイントは「${payload.problem.hint}」です。正解は「${payload.problem.answer}」になるので、式の順序を1行ずつ確認してみましょう！`,
+    };
+  },
+
+  getMonthlyReport(month?: string): { monthly_report: MonthlyReportData } {
+    const store = loadLocalStore();
+    const ws = store.workspaces[store.currentUser.id];
+    const target = month || new Date().toISOString().slice(0, 7);
+    const graded = ws.weeklyPrints.filter((p) => p.status === '採点済み');
+    let total = 0;
+    let circle = 0;
+    let tri = 0;
+    let hanamaru = 0;
+    for (const pr of graded) {
+      if (pr.hanamaruEarned) hanamaru++;
+      for (const r of pr.gradingResults || []) {
+        total++;
+        if (r.mark === '○') circle++;
+        else if (r.mark === '△') tri++;
+      }
+    }
+    const acc = total > 0 ? Number((((circle + tri * 0.5) / total) * 100).toFixed(1)) : 0;
+    const cur = Math.round(acc);
+    return {
+      monthly_report: {
+        target_month: target,
+        teacher_persona: ws.settings.teacherPersona || 'gentle',
+        summary: {
+          study_days: graded.length,
+          total_questions: total,
+          accuracy_rate: acc,
+          diff_from_last_month: total > 0 ? '+4.2%' : '±0.0%',
+          hanamaru_count: hanamaru,
+        },
+        subject_scores: {
+          math: cur || 0,
+          english: cur || 0,
+          japanese: cur || 0,
+          science: cur || 0,
+          social: cur || 0,
+        },
+        mistake_breakdown: {
+          calculation_error: total > 0 ? 45 : 0,
+          careless_unit_spelling: total > 0 ? 30 : 0,
+          misreading: total > 0 ? 10 : 0,
+          knowledge_gap: total > 0 ? 15 : 0,
+        },
+        predicted_score: {
+          current: cur,
+          potential_without_careless: total > 0 ? Math.min(100, cur + 10) : 0,
+        },
+        weak_topics: ws.wrongBank.slice(0, 3).map((w) => ({
+          subject: w.problem.subject,
+          topic: w.problem.unit,
+          accuracy: w.mark === '△' ? 65 : 45,
+        })),
+        weekly_trend: graded.slice(0, 4).map((g) => ({
+          label: `Day ${g.dayIndex}`,
+          accuracy: cur,
+        })),
+        teacher_comment:
+          total === 0
+            ? 'まずは1枚プリントを採点してみましょう！（サンプルプレビューボタンで完成イメージも見られます）'
+            : `今月は${graded.length}日取り組めて素晴らしいです！ケアレスミスを減らせばさらに得点が伸びますよ！`,
+      },
+    };
+  },
+};

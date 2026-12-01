@@ -37,11 +37,13 @@ import { TeacherChatModal } from './components/TeacherChatModal';
 import { SimilarProblemModal } from './components/SimilarProblemModal';
 import { AccountPlanModal } from './components/AccountPlanModal';
 import { detectAppEnvironment, getEffectiveAccess } from './plans';
+import { getInitialLocalState } from './localEngine';
 
 type TabKey = 'prints' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
 
 export function App() {
-  const [state, setState] = useState<AppState | null>(null);
+  // ローカルキャッシュから0秒で即時描画し、バックグラウンドでサーバー同期
+  const [state, setState] = useState<AppState>(() => getInitialLocalState());
   const [activeTab, setActiveTab] = useState<TabKey>('prints');
   const [gradingTarget, setGradingTarget] = useState<DailyPrint | null>(null);
   const [chatTarget, setChatTarget] = useState<{

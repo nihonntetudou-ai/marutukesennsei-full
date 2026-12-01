@@ -1,4 +1,5 @@
 import { detectAppEnvironment } from './plans';
+import { getInitialLocalState, localFallbackApi, saveServerStateToLocalCache } from './localEngine';
 import {
   AccountRole,
   AppState,
@@ -16,6 +17,8 @@ import {
 
 const TOKEN_KEY = 'marutsuke_auth_token';
 const SERVER_URL_KEY = 'marutsuke_server_url';
+
+let serverOfflineSession = false;
 
 export function getAuthToken(): string {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -35,6 +38,7 @@ export function getApiServerUrl(): string {
 
 export function setApiServerUrl(url: string) {
   const clean = url.trim().replace(/\/+$/, '');
+  serverOfflineSession = false;
   if (clean) localStorage.setItem(SERVER_URL_KEY, clean);
   else localStorage.removeItem(SERVER_URL_KEY);
 }
@@ -54,43 +58,80 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   };
 }
 
+async function fastFetch(url: string, init: RequestInit = {}, timeoutMs = 900): Promise<Response> {
+  if (serverOfflineSession) {
+    throw new Error('OFFLINE_MODE');
+  }
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    serverOfflineSession = false;
+    return res;
+  } catch (err) {
+    // サーバー未接続（実機iPhone単体起動など）は以降ローカル即時モードへ自動切替
+    serverOfflineSession = true;
+    throw err;
+  } finally {
+    clearTimeout(id);
+  }
+}
+
 export async function registerAccount(payload: {
   username: string;
   password: string;
   displayName: string;
   role: AccountRole;
 }): Promise<{ token: string; user: UserAccount }> {
-  const res = await fetch(`${getBaseUrl()}/auth/register`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || '登録に失敗しました');
-  setAuthToken(data.token);
-  return data;
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/auth/register`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error || '登録に失敗しました'), { isHttp: true });
+    setAuthToken(data.token);
+    return data;
+  } catch (e: unknown) {
+    if ((e as { isHttp?: boolean })?.isHttp) throw e;
+    const local = localFallbackApi.register(payload);
+    setAuthToken(local.token);
+    return local;
+  }
 }
 
 export async function loginAccount(payload: {
   username: string;
   password: string;
 }): Promise<{ token: string; user: UserAccount }> {
-  const res = await fetch(`${getBaseUrl()}/auth/login`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'ログインに失敗しました');
-  setAuthToken(data.token);
-  return data;
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/auth/login`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error || 'ログインに失敗しました'), { isHttp: true });
+    setAuthToken(data.token);
+    return data;
+  } catch (e: unknown) {
+    if ((e as { isHttp?: boolean })?.isHttp) throw e;
+    const local = localFallbackApi.login(payload);
+    setAuthToken(local.token);
+    return local;
+  }
 }
 
 export async function logoutAccount(): Promise<void> {
-  await fetch(`${getBaseUrl()}/auth/logout`, {
-    method: 'POST',
-    headers: authHeaders(),
-  }).catch(() => {});
+  try {
+    await fastFetch(`${getBaseUrl()}/auth/logout`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+  } catch {
+    localFallbackApi.logout();
+  }
   setAuthToken('');
 }
 
@@ -98,81 +139,120 @@ export async function updateAccountProfile(payload: {
   displayName: string;
   role: AccountRole;
 }): Promise<{ user: UserAccount; settings: StudySettings }> {
-  const res = await fetch(`${getBaseUrl()}/account/profile`, {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('プロフィールの更新に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/account/profile`, {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('プロフィールの更新に失敗しました');
+    return res.json();
+  } catch {
+    return localFallbackApi.updateProfile(payload);
+  }
 }
 
 export async function updateAccountPlan(
   plan: PlanId,
   billingCycle?: BillingCycle
 ): Promise<{ user: UserAccount }> {
-  const res = await fetch(`${getBaseUrl()}/account/plan`, {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ plan, billingCycle }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'プランの変更に失敗しました');
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/account/plan`, {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ plan, billingCycle }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(err.error || 'プランの変更に失敗しました'), { isHttp: true });
+    }
+    return res.json();
+  } catch (e: unknown) {
+    if ((e as { isHttp?: boolean })?.isHttp) throw e;
+    return localFallbackApi.updatePlan(plan, billingCycle);
   }
-  return res.json();
 }
 
 export async function fetchAppState(): Promise<AppState> {
-  const res = await fetch(`${getBaseUrl()}/state`, { headers: authHeaders() });
-  if (!res.ok) throw new Error('データの読み込みに失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/state`, { headers: authHeaders() }, 800);
+    if (!res.ok) throw new Error('サーバーエラー');
+    const data: AppState = await res.json();
+    saveServerStateToLocalCache(data);
+    return data;
+  } catch {
+    return getInitialLocalState();
+  }
 }
 
 export async function updateSettings(settings: Partial<StudySettings>): Promise<StudySettings> {
-  const res = await fetch(`${getBaseUrl()}/settings`, {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(settings),
-  });
-  if (!res.ok) throw new Error('設定の保存に失敗しました');
-  const data = await res.json();
-  return data.settings;
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/settings`, {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(settings),
+    });
+    if (!res.ok) throw new Error('設定エラー');
+    const data = await res.json();
+    return data.settings;
+  } catch {
+    return localFallbackApi.updateSettings(settings);
+  }
 }
 
 export async function generateWeeklyPrints(
   settings?: StudySettings
 ): Promise<{ source: string; weeklyPrints: DailyPrint[] }> {
-  const res = await fetch(`${getBaseUrl()}/prints/generate-week`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ settings }),
-  });
-  if (!res.ok) throw new Error('1週間分のプリント生成に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/prints/generate-week`,
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ settings }),
+      },
+      6000
+    );
+    if (!res.ok) throw new Error('生成エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.generateWeek(settings);
+  }
 }
 
 export async function markPrintAsPrinted(printId: string): Promise<DailyPrint> {
-  const res = await fetch(`${getBaseUrl()}/prints/${printId}/mark-printed`, {
-    method: 'POST',
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('印刷状態の更新に失敗しました');
-  const data = await res.json();
-  return data.print;
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/prints/${printId}/mark-printed`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('エラー');
+    const data = await res.json();
+    return data.print;
+  } catch {
+    return localFallbackApi.markPrinted(printId);
+  }
 }
 
 export async function gradePrint(
   printId: string,
   payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
 ): Promise<{ print: DailyPrint; wrongBank: AppState['wrongBank']; source: string }> {
-  const res = await fetch(`${getBaseUrl()}/prints/${printId}/grade`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('採点に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/prints/${printId}/grade`,
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+    if (!res.ok) throw new Error('採点エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.gradePrint(printId, payload);
+  }
 }
 
 export async function updateGradeItemMark(
@@ -180,23 +260,31 @@ export async function updateGradeItemMark(
   problemId: string,
   mark: MarkStatus
 ): Promise<{ print: DailyPrint; wrongBank: AppState['wrongBank'] }> {
-  const res = await fetch(`${getBaseUrl()}/prints/${printId}/grade-item`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ problemId, mark }),
-  });
-  if (!res.ok) throw new Error('採点の修正に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/prints/${printId}/grade-item`, {
+      method: 'PATCH',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ problemId, mark }),
+    });
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.overrideMark(printId, problemId, mark);
+  }
 }
 
 export async function resolveWrongItem(wrongId: string, resolved = true) {
-  const res = await fetch(`${getBaseUrl()}/wrong-bank/${wrongId}/resolve`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ resolved }),
-  });
-  if (!res.ok) throw new Error('復習状態の更新に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/wrong-bank/${wrongId}/resolve`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ resolved }),
+    });
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.resolveWrong(wrongId, resolved);
+  }
 }
 
 export async function createSchoolNote(payload: {
@@ -205,43 +293,71 @@ export async function createSchoolNote(payload: {
   memo: string;
   imageDataUrl?: string;
 }): Promise<{ note: SchoolNote; schoolNotes: SchoolNote[]; source: string }> {
-  const res = await fetch(`${getBaseUrl()}/school-notes`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('ノートの登録に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/school-notes`,
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+      6000
+    );
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.addNote(payload);
+  }
 }
 
 export async function deleteSchoolNote(noteId: string): Promise<{ schoolNotes: SchoolNote[] }> {
-  const res = await fetch(`${getBaseUrl()}/school-notes/${noteId}`, {
-    method: 'DELETE',
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('ノートの削除に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/school-notes/${noteId}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.deleteNote(noteId);
+  }
 }
 
 export async function fetchStudyAdvice(): Promise<{ advice: StudyAdvice }> {
-  const res = await fetch(`${getBaseUrl()}/advice`, {
-    method: 'POST',
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('アドバイスの取得に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/advice`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+      },
+      6000
+    );
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.getAdvice();
+  }
 }
 
 export async function fetchSimilarProblems(
   problem: ProblemItem
 ): Promise<{ source: string; problems: ProblemItem[] }> {
-  const res = await fetch(`${getBaseUrl()}/problems/similar`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ problem }),
-  });
-  if (!res.ok) throw new Error('類題の生成に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/problems/similar`,
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ problem }),
+      },
+      5000
+    );
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.getSimilar(problem);
+  }
 }
 
 export async function askTeacherChat(payload: {
@@ -251,22 +367,34 @@ export async function askTeacherChat(payload: {
   question: string;
   history?: { role: 'user' | 'teacher'; text: string }[];
 }): Promise<{ source: string; reply: string }> {
-  const res = await fetch(`${getBaseUrl()}/chat-question`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('先生への質問に失敗しました');
-  return res.json();
+  try {
+    const res = await fastFetch(
+      `${getBaseUrl()}/chat-question`,
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+      6000
+    );
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.chat(payload);
+  }
 }
 
 export async function fetchMonthlyReport(
   month?: string
 ): Promise<{ monthly_report: MonthlyReportData }> {
-  const q = month ? `?month=${encodeURIComponent(month)}` : '';
-  const res = await fetch(`${getBaseUrl()}/monthly-report${q}`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('月間成績表の取得に失敗しました');
-  return res.json();
+  try {
+    const q = month ? `?month=${encodeURIComponent(month)}` : '';
+    const res = await fastFetch(`${getBaseUrl()}/monthly-report${q}`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('エラー');
+    return res.json();
+  } catch {
+    return localFallbackApi.getMonthlyReport(month);
+  }
 }
