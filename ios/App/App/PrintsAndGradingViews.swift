@@ -315,6 +315,39 @@ struct PrintsTabView: View {
                     .stroke(Color.black.opacity(0.82), lineWidth: 1.8)
             )
 
+            // 画像から直接読み取った別問題の結果がある場合はここに表示
+            let externalResults = (pr.gradingResults ?? []).filter { r in
+                !pr.problems.contains(where: { $0.id == r.problemId })
+            }
+            if !externalResults.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("画像から直接読み取って採点した問題")
+                        .font(.caption.bold())
+                        .foregroundStyle(Color.redPen)
+                    ForEach(Array(externalResults.enumerated()), id: \.element.id) { idx, r in
+                        HStack(alignment: .top, spacing: 10) {
+                            RedPenMarkView(mark: r.mark, size: 30)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("画像問\(idx + 1)：\(r.detectedQuestion ?? "画像内の問題")")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.black)
+                                Text("解読：\(r.studentAnswerRead)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.gray)
+                                Text(r.reason)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.redPen)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .padding(10)
+                .background(Color.redPen.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            }
+
             // 問題リスト（1,000問でも軽快に描画するためLazyVStack＋段階表示）
             LazyVStack(spacing: 12) {
                 let visibleProblems = Array(pr.problems.prefix(displayLimit))
