@@ -5,9 +5,10 @@ const config: CapacitorConfig = {
   appName: '丸つけ先生',
   webDir: 'dist',
   ios: {
-    contentInset: 'automatic',
+    contentInset: 'never',
     allowsLinkPreview: false,
     scrollEnabled: true,
+    backgroundColor: '#f8fafc',
   },
   server: {
     cleartext: true,

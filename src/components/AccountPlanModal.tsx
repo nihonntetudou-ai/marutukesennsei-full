@@ -10,7 +10,6 @@ import {
   Check,
   Sparkles,
   Server,
-  Layers,
   Lock,
 } from 'lucide-react';
 import { AccountRole, BillingCycle, PlanId, UserAccount } from '../types';
@@ -195,11 +194,11 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
               <div className="bg-gradient-to-r from-rose-50 via-amber-50 to-sky-50 border border-rose-200 rounded-2xl p-4 space-y-1.5">
                 <div className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <Smartphone className="w-4 h-4 text-[#E63946]" />
-                  ブラウザは「無料版のみ」・iPhoneアプリを入れると「Liquid Glass＋Apple Pay契約」に対応！
+                  ブラウザは「無料版のみ」・iPhoneアプリ版でプレミアム契約に対応！
                 </div>
                 <p className="text-xs text-stone-700 leading-relaxed">
-                  通常のWebブラウザでは<strong>無料版（1日5問まで）</strong>のみ利用でき、Proプランの選択やLiquid Glass表示はできません。
-                  XcodeでビルドしたiOSアプリまたはiPhoneホーム画面アプリから開くと<strong>Liquid Glassデザイン</strong>が適用され、アプリ内で<strong>Apple Pay</strong>からプレミアム契約ができます。
+                  通常のWebブラウザでは<strong>無料版（1日5問まで）</strong>のみ利用できます。
+                  iPhoneアプリ版（Xcodeビルド）から開くと、アプリ内で<strong>Apple Pay</strong>から短期パス・プレミアム契約ができます。
                 </p>
               </div>
 
@@ -440,32 +439,20 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
           {/* ========== Xcode / iOSアプリ接続 ========== */}
           {section === 'xcode' && (
             <div className="space-y-5">
-              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 space-y-1">
-                <div className="font-bold text-sm text-sky-950 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-sky-600" />
-                  Apple Liquid Glass UI（アプリ側限定デザイン）
-                </div>
-                <p className="text-xs text-sky-900 leading-relaxed">
-                  {env.isApp
-                    ? '現在iOSアプリ環境のため、Liquid Glass UI が自動で有効になっています。'
-                    : 'Liquid Glass UI は iPhone / iPad アプリ側でのみ自動で有効になります（Webブラウザからは選択・利用できません）。'}
-                </p>
-              </div>
-
               <div className="rounded-2xl border border-stone-200 p-5 space-y-3 bg-stone-50">
                 <h4 className="font-bold text-sm text-stone-900 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#E63946]" />
-                  XcodeでiOSアプリとして起動・Apple Pay契約する手順
+                  XcodeでiPhoneネイティブアプリとして起動・Apple Pay契約する手順
                 </h4>
                 <ol className="text-xs text-stone-700 space-y-1.5 list-decimal list-inside leading-relaxed">
                   <li>
-                    ターミナルで <code>npm run ios:open</code> を実行（または <code>ios/App/App.xcodeproj</code> を開く）。
+                    <code>ios/App/App.xcodeproj</code> を Xcode で開きます。
                   </li>
                   <li>
                     XcodeでiPhoneシミュレータまたは実機を選び、▶（Run）ボタンでアプリを起動します。
                   </li>
                   <li>
-                    アプリ側では自動で <strong>Liquid Glass UI</strong> になり、プラン画面から <strong> Pay で契約する</strong> 画面が開けるようになります。
+                    iPhoneネイティブアプリからプラン画面を開き、<strong> Pay で契約する</strong> から短期パス・月額・年額を選択できます。
                   </li>
                 </ol>
               </div>

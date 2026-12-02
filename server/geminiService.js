@@ -287,10 +287,40 @@ JSON形式で簡潔に返してください：
       );
 
       if (aiResult && Array.isArray(aiResult.results)) {
-        const circleCount = aiResult.results.filter((r) => r.mark === '○').length;
+        const normalizedResults = print.problems.map((prob, idx) => {
+          const hit =
+            aiResult.results.find((r) => r.problemId === prob.id) ||
+            aiResult.results[idx];
+          if (!hit) {
+            return {
+              problemId: prob.id,
+              mark: '△',
+              studentAnswerRead: '（未記入または判読中）',
+              reason: 'この問題の解答欄が見当たりませんでした。',
+              isHandwritingIssue: true,
+              mistakeTag: '単位・ケアレスミス',
+              redPenTip: '解答欄を確認しよう',
+            };
+          }
+          return { ...hit, problemId: prob.id };
+        });
+        const normalizedPins = (aiResult.redPenAnnotations || []).map((pin, idx) => {
+          const prob =
+            print.problems.find((p) => p.id === pin.problemId) ||
+            print.problems[idx] ||
+            print.problems[0];
+          return { ...pin, problemId: prob?.id || pin.problemId };
+        });
+        const circleCount = normalizedResults.filter((r) => r.mark === '○').length;
         const hanamaruEarned =
-          aiResult.results.length > 0 && circleCount / aiResult.results.length >= 0.8;
-        return { source: 'gemini', hanamaruEarned, ...aiResult };
+          normalizedResults.length > 0 && circleCount / normalizedResults.length >= 0.8;
+        return {
+          source: 'gemini',
+          hanamaruEarned,
+          ...aiResult,
+          results: normalizedResults,
+          redPenAnnotations: normalizedPins,
+        };
       }
     } catch (err) {
       console.warn('Gemini grading fallback:', err.message);
@@ -323,14 +353,22 @@ JSON形式で簡潔に返してください：
     }
     if (idx === 1 && print.problems.length > 2) {
       const tag = inferMistakeTag(p, '×', false);
+      const tip =
+        p.subject === '算数・数学'
+          ? '途中の計算・符号を見直そう！'
+          : p.subject === '国語'
+          ? '問題文の条件・漢字のトメハネを確認しよう！'
+          : p.subject === '英語'
+          ? '主語・時制・スペルを確認しよう！'
+          : `「${p.unit}」の重要ポイントを見直そう！`;
       return {
         problemId: p.id,
         mark: '×',
-        studentAnswerRead: '（途中式または公式の適用に誤りあり）',
-        reason: '途中式の符号や公式をもう一度確認しよう！「その場で類題を解く」ボタンでリベンジできます。',
+        studentAnswerRead: `（${p.subject}・${p.unit}の解答に一部誤り）`,
+        reason: `「${p.unit}」をもう一度確認しよう！「その場で類題を解く」ボタンでリベンジできます。`,
         isHandwritingIssue: false,
         mistakeTag: tag,
-        redPenTip: tag === '計算ミス' ? '2行目の符号・計算を見直そう！' : '大事なポイントをもう1回チェック！',
+        redPenTip: tip,
       };
     }
     return {

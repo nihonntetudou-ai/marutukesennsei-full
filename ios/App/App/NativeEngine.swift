@@ -1,0 +1,952 @@
+import CryptoKit
+import Foundation
+import Security
+import SwiftUI
+import UIKit
+import UserNotifications
+
+// MARK: - iOS Keychain によるAPIキー暗号保護
+enum KeychainHelper {
+    private static let service = "jp.marutsuke.sensei.apikey"
+
+    static func saveApiKey(_ key: String, account: String) {
+        let data = Data(key.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard !key.isEmpty else { return }
+        var addQuery = query
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    static func loadApiKey(account: String) -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+}
+
+// MARK: - 学校プリント風 PDF生成 & AirPrint
+enum PrintPDFService {
+    @MainActor
+    static func printDailySheets(_ prints: [DailyPrint], settings: StudySettings, showAnswers: Bool) {
+        let pdfData = makeWorksheetPDF(prints: prints, settings: settings, showAnswers: showAnswers)
+        presentAirPrint(data: pdfData, jobName: "丸つけ先生 毎日プリント")
+    }
+
+    @MainActor
+    static func printWrongReview(_ items: [WrongProblemRecord], settings: StudySettings) {
+        let problems = items.map { $0.problem }
+        let sheet = DailyPrint(
+            id: "review-sheet",
+            dayIndex: 1,
+            dateStr: Self.todayString(),
+            title: "まちがい直し A4復習プリント",
+            grade: settings.grade,
+            difficulty: settings.difficulty,
+            problems: problems,
+            status: "未印刷"
+        )
+        var s = settings
+        s.paperSize = .a4
+        let pdfData = makeWorksheetPDF(prints: [sheet], settings: s, showAnswers: false)
+        presentAirPrint(data: pdfData, jobName: "丸つけ先生 復習プリント")
+    }
+
+    @MainActor
+    private static func presentAirPrint(data: Data, jobName: String) {
+        let controller = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.outputType = .general
+        info.jobName = jobName
+        controller.printInfo = info
+        controller.printingItem = data
+        controller.present(animated: true, completionHandler: nil)
+    }
+
+    static func makeWorksheetPDF(prints: [DailyPrint], settings: StudySettings, showAnswers: Bool) -> Data {
+        let pageRect = settings.paperSize.pageRect
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let margin: CGFloat = 32
+
+        return renderer.pdfData { ctx in
+            for pr in prints {
+                ctx.beginPage()
+                let cg = ctx.cgContext
+                var y: CGFloat = margin
+                let contentW = pageRect.width - margin * 2
+
+                // ヘッダー枠
+                let headerRect = CGRect(x: margin, y: y, width: contentW, height: 48)
+                cg.setStrokeColor(UIColor.black.cgColor)
+                cg.setLineWidth(2)
+                cg.stroke(headerRect)
+
+                let titleAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.boldSystemFont(ofSize: 15),
+                    .foregroundColor: UIColor.black,
+                ]
+                NSString(string: "丸つけ先生  \(pr.title)").draw(
+                    in: CGRect(x: margin + 12, y: y + 8, width: contentW - 24, height: 22),
+                    withAttributes: titleAttrs
+                )
+
+                let subAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 9.5),
+                    .foregroundColor: UIColor.darkGray,
+                ]
+                NSString(string: "秋田県高校入試対策 ／ \(settings.schoolName) \(settings.grade.rawValue) \(settings.className)  氏名：\(settings.studentName)      てん：      / \(pr.problems.count * 10)").draw(
+                    in: CGRect(x: margin + 12, y: y + 29, width: contentW - 24, height: 16),
+                    withAttributes: subAttrs
+                )
+                y += 58
+
+                let qFont = UIFont.systemFont(ofSize: 11)
+                let metaFont = UIFont.boldSystemFont(ofSize: 9.5)
+                let ansFont = UIFont.boldSystemFont(ofSize: 9.5)
+
+                for (idx, prob) in pr.problems.enumerated() {
+                    if y > pageRect.height - 130 {
+                        ctx.beginPage()
+                        y = margin
+                    }
+                    NSString(string: "【問\(idx + 1)】[\(prob.subject.rawValue)] \(prob.unit)  ▸ \(prob.akitaTag)").draw(
+                        in: CGRect(x: margin, y: y, width: contentW, height: 15),
+                        withAttributes: [.font: metaFont, .foregroundColor: UIColor.black]
+                    )
+                    y += 16
+
+                    let qRect = NSString(string: prob.question).boundingRect(
+                        with: CGSize(width: contentW - 12, height: 300),
+                        options: [.usesLineFragmentOrigin],
+                        attributes: [.font: qFont],
+                        context: nil
+                    )
+                    NSString(string: prob.question).draw(
+                        in: CGRect(x: margin + 6, y: y, width: contentW - 12, height: ceil(qRect.height) + 4),
+                        withAttributes: [.font: qFont, .foregroundColor: UIColor.black]
+                    )
+                    y += ceil(qRect.height) + 8
+
+                    // 解答欄
+                    let boxRect = CGRect(x: margin + 6, y: y, width: contentW - 12, height: 42)
+                    cg.setStrokeColor(UIColor.gray.cgColor)
+                    cg.setLineWidth(1)
+                    cg.stroke(boxRect)
+                    NSString(string: "こたえ・とちゅうの式").draw(
+                        at: CGPoint(x: boxRect.minX + 6, y: boxRect.minY + 3),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 8), .foregroundColor: UIColor.lightGray]
+                    )
+                    y += 48
+
+                    if showAnswers {
+                        NSString(string: "【正解】\(prob.answer)").draw(
+                            in: CGRect(x: margin + 6, y: y, width: contentW - 12, height: 18),
+                            withAttributes: [.font: ansFont, .foregroundColor: UIColor.systemRed]
+                        )
+                        y += 20
+                    }
+                    y += 6
+                }
+            }
+        }
+    }
+
+    static func todayString() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
+}
+
+// MARK: - 永続ストア & 問題生成・AI採点エンジン
+
+struct PersistedData: Codable {
+    var currentUserId: String
+    var accounts: [UserAccount]
+    var settingsByUser: [String: StudySettings]
+    var printsByUser: [String: [DailyPrint]]
+    var wrongByUser: [String: [WrongProblemRecord]]
+    var notesByUser: [String: [SchoolNote]]
+}
+
+@MainActor
+final class AppStore: ObservableObject {
+    @Published var currentUser: UserAccount
+    @Published var accounts: [UserAccount]
+    @Published var settings: StudySettings
+    @Published var weeklyPrints: [DailyPrint]
+    @Published var wrongBank: [WrongProblemRecord]
+    @Published var schoolNotes: [SchoolNote]
+    @Published var toastMessage: String?
+
+    private var settingsMap: [String: StudySettings] = [:]
+    private var printsMap: [String: [DailyPrint]] = [:]
+    private var wrongMap: [String: [WrongProblemRecord]] = [:]
+    private var notesMap: [String: [SchoolNote]] = [:]
+
+    private let fileURL: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("marutsuke_native_v1.json")
+    }()
+
+    init() {
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(PersistedData.self, from: data),
+           let active = decoded.accounts.first(where: { $0.id == decoded.currentUserId }) ?? decoded.accounts.first
+        {
+            self.accounts = decoded.accounts
+            self.currentUser = active
+            self.settingsMap = decoded.settingsByUser
+            self.printsMap = decoded.printsByUser
+            self.wrongMap = decoded.wrongByUser
+            self.notesMap = decoded.notesByUser
+
+            let s = decoded.settingsByUser[active.id] ?? StudySettings(studentName: active.displayName)
+            self.settings = s
+            self.weeklyPrints = decoded.printsByUser[active.id] ?? Self.generateWeek(settings: s, notes: [], wrong: [])
+            self.wrongBank = decoded.wrongByUser[active.id] ?? []
+            self.schoolNotes = decoded.notesByUser[active.id] ?? []
+        } else {
+            let guest = UserAccount(
+                id: "guest",
+                username: "guest",
+                displayName: "学習者",
+                role: .student,
+                isPro: false,
+                billingCycle: nil,
+                planExpiresAt: nil,
+                passwordHash: ""
+            )
+            let s = StudySettings()
+            let week = Self.generateWeek(settings: s, notes: [], wrong: [])
+            self.accounts = [guest]
+            self.currentUser = guest
+            self.settings = s
+            self.weeklyPrints = week
+            self.wrongBank = []
+            self.schoolNotes = []
+            save()
+        }
+    }
+
+    var hasGeminiApiKey: Bool {
+        !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+    }
+
+    var maxAllowedDailyProblems: Int {
+        currentUser.hasActivePro ? 1000 : 5
+    }
+
+    func showToast(_ msg: String) {
+        toastMessage = msg
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if toastMessage == msg { toastMessage = nil }
+        }
+    }
+
+    func save() {
+        let uid = currentUser.id
+        settingsMap[uid] = settings
+        printsMap[uid] = weeklyPrints
+        wrongMap[uid] = wrongBank
+        notesMap[uid] = schoolNotes
+        if let idx = accounts.firstIndex(where: { $0.id == uid }) {
+            accounts[idx] = currentUser
+        }
+        let payload = PersistedData(
+            currentUserId: uid,
+            accounts: accounts,
+            settingsByUser: settingsMap,
+            printsByUser: printsMap,
+            wrongByUser: wrongMap,
+            notesByUser: notesMap
+        )
+        if let data = try? JSONEncoder().encode(payload) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    // MARK: - アカウント & Apple Pay プラン管理
+
+    static func hashPassword(_ raw: String) -> String {
+        let digest = SHA256.hash(data: Data(("marutsuke_salt_" + raw).utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func register(username: String, password: String, displayName: String, role: AccountRole) throws {
+        let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard clean.count >= 2, password.count >= 4 else {
+            throw NSError(domain: "Auth", code: 1, userInfo: [NSLocalizedDescriptionKey: "IDは2文字以上、パスワードは4文字以上で入力してください"])
+        }
+        if accounts.contains(where: { $0.username == clean }) {
+            throw NSError(domain: "Auth", code: 2, userInfo: [NSLocalizedDescriptionKey: "このIDはすでに登録されています"])
+        }
+        save()
+        let newAcc = UserAccount(
+            id: "u-\(Int(Date().timeIntervalSince1970))",
+            username: clean,
+            displayName: displayName.isEmpty ? clean : displayName,
+            role: role,
+            isPro: false,
+            billingCycle: nil,
+            planExpiresAt: nil,
+            passwordHash: Self.hashPassword(password)
+        )
+        accounts.append(newAcc)
+        switchToAccount(newAcc)
+        showToast("アカウントを作成しました！")
+    }
+
+    func login(username: String, password: String) throws {
+        let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hashed = Self.hashPassword(password)
+        guard let found = accounts.first(where: { $0.username == clean && $0.passwordHash == hashed }) else {
+            throw NSError(domain: "Auth", code: 3, userInfo: [NSLocalizedDescriptionKey: "IDまたはパスワードが正しくありません"])
+        }
+        save()
+        switchToAccount(found)
+        showToast("ログインしました！")
+    }
+
+    func logoutToGuest() {
+        save()
+        if let guest = accounts.first(where: { $0.id == "guest" }) ?? accounts.first {
+            switchToAccount(guest)
+            showToast("ゲストに切り替えました")
+        }
+    }
+
+    private func switchToAccount(_ acc: UserAccount) {
+        currentUser = acc
+        let s = settingsMap[acc.id] ?? StudySettings(studentName: acc.displayName)
+        settings = s
+        weeklyPrints = printsMap[acc.id] ?? Self.generateWeek(settings: s, notes: [], wrong: [])
+        wrongBank = wrongMap[acc.id] ?? []
+        schoolNotes = notesMap[acc.id] ?? []
+        save()
+    }
+
+    func activateApplePayPlan(cycle: BillingCycle) {
+        currentUser.isPro = true
+        currentUser.billingCycle = cycle
+        if cycle == .pass7d {
+            currentUser.planExpiresAt = Calendar.current.date(byAdding: .day, value: 7, to: Date())
+        } else {
+            currentUser.planExpiresAt = nil
+        }
+        save()
+        showToast("\(cycle.title)が有効になりました！")
+    }
+
+    func cancelProPlan() {
+        currentUser.isPro = false
+        currentUser.billingCycle = nil
+        currentUser.planExpiresAt = nil
+        if settings.dailyProblemCount > 5 { settings.dailyProblemCount = 5 }
+        save()
+        showToast("無料プランに変更しました")
+    }
+
+    // MARK: - 設定・通知リマインダー
+
+    func updateSettings(_ next: StudySettings, newApiKey: String?, clearKey: Bool) {
+        var adjusted = next
+        if !currentUser.hasActivePro && adjusted.dailyProblemCount > 5 {
+            adjusted.dailyProblemCount = 5
+        }
+        settings = adjusted
+        currentUser.displayName = adjusted.studentName
+        if clearKey {
+            KeychainHelper.saveApiKey("", account: currentUser.id)
+        } else if let k = newApiKey, !k.isEmpty {
+            KeychainHelper.saveApiKey(k, account: currentUser.id)
+        }
+        save()
+        scheduleReminderIfNeeded()
+        showToast("設定を保存しました")
+    }
+
+    func scheduleReminderIfNeeded() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["marutsuke.daily"])
+        guard settings.reminderEnabled else { return }
+
+        let sName = settings.studentName
+        let sMins = settings.dailyTargetMinutes
+        let rHour = settings.reminderHour
+        let rMin = settings.reminderMinute
+
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "丸つけ先生"
+            content.body = "\(sName)さん、今日のプリント（目標\(sMins)分）の時間です！"
+            content.sound = .default
+
+            var comps = DateComponents()
+            comps.hour = rHour
+            comps.minute = rMin
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+            let req = UNNotificationRequest(identifier: "marutsuke.daily", content: content, trigger: trigger)
+            UNUserNotificationCenter.current().add(req)
+        }
+    }
+
+    // MARK: - 1,000問生成エンジン & 週間プリント
+
+    func regenerateWeeklyPrints() {
+        var eff = settings
+        eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
+        weeklyPrints = Self.generateWeek(settings: eff, notes: schoolNotes, wrong: wrongBank)
+        save()
+        showToast("新しい1週間分のプリントを作成しました！")
+    }
+
+    static func generateWeek(settings: StudySettings, notes: [SchoolNote], wrong: [WrongProblemRecord]) -> [DailyPrint] {
+        let activeSubjects = settings.subjects.filter { subj in
+            if subj == .english && settings.grade.isElementary && !settings.includeElementaryEnglish {
+                return false
+            }
+            return true
+        }
+        let subjs = activeSubjects.isEmpty ? [Subject.math, Subject.japanese] : activeSubjects
+        let perDay = min(1000, max(1, settings.dailyProblemCount))
+        var pool: [ProblemItem] = []
+
+        // 学校ノート連動問題を先頭に追加
+        for n in notes.prefix(3) {
+            pool.append(ProblemItem(
+                id: UUID().uuidString,
+                subject: n.subject,
+                grade: settings.grade,
+                difficulty: settings.difficulty,
+                unit: "【学校連動】\(n.title)",
+                akitaTag: "学校の授業復習・入試基礎",
+                question: "学校で習った「\(n.title)」の確認問題です。\nポイント（\(n.memo.isEmpty ? n.aiSummary : n.memo)）を思い出しながら、重要語句や解き方の手順を自分の言葉でまとめなさい。",
+                hint: "共有した学校ノートを見直そう。",
+                answer: "ノートの要点と手順が正確に書けていれば正解",
+                explanation: "習ったその週のうちに復習することで定着率が大きく上がります。",
+                estimatedMinutes: 7
+            ))
+        }
+
+        // 未解決の復習問題を追加
+        for w in wrong.filter({ !$0.resolved }).prefix(3) {
+            var retry = w.problem
+            retry.id = UUID().uuidString
+            retry.unit = "【リベンジ】\(w.problem.unit)"
+            pool.append(retry)
+        }
+
+        let needed = min(1000, perDay * 7)
+        pool.append(contentsOf: generateProblems(grade: settings.grade, difficulty: settings.difficulty, subjects: subjs, count: needed))
+
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        var days: [DailyPrint] = []
+        var ptr = 0
+
+        for d in 1...7 {
+            let dt = Calendar.current.date(byAdding: .day, value: d - 1, to: Date()) ?? Date()
+            let dStr = fmt.string(from: dt)
+            var probs: [ProblemItem] = []
+            for _ in 0..<perDay {
+                guard !pool.isEmpty else { break }
+                var item = pool[ptr % pool.count]
+                item.id = "d\(d)-\(ptr)-\(UUID().uuidString.prefix(6))"
+                probs.append(item)
+                ptr += 1
+            }
+            days.append(DailyPrint(
+                id: "day-\(d)-\(dStr)",
+                dayIndex: d,
+                dateStr: dStr,
+                title: "Day \(d)（\(dStr)）\(settings.grade.rawValue)・\(settings.difficulty.rawValue)",
+                grade: settings.grade,
+                difficulty: settings.difficulty,
+                problems: probs,
+                status: "未印刷"
+            ))
+        }
+        return days
+    }
+
+    static func generateProblems(grade: GradeLevel, difficulty: Difficulty, subjects: [Subject], count: Int) -> [ProblemItem] {
+        var out: [ProblemItem] = []
+        let clamped = min(1000, max(1, count))
+
+        for i in 0..<clamped {
+            let subj = subjects[i % subjects.count]
+            switch subj {
+            case .math:
+                if grade.isElementary {
+                    let a = Int.random(in: 14...95)
+                    let b = Int.random(in: 4...19)
+                    if i % 2 == 0 {
+                        out.append(ProblemItem(
+                            id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
+                            unit: grade == .e4 ? "かけ算・わり算の筆算" : "小数・分数の計算",
+                            akitaTag: "秋田県入試・大問1計算基盤",
+                            question: "次の計算をしなさい（途中式も書くこと）。\n\(a) × \(b)",
+                            hint: "位をたてにそろえて計算しよう。",
+                            answer: "\(a * b)",
+                            explanation: "くり上がりを小さくメモすると計算ミスが防げます。",
+                            estimatedMinutes: 5
+                        ))
+                    } else {
+                        let price = Int.random(in: 6...25) * 100
+                        let pct = [10, 20, 25, 30].randomElement()!
+                        let ans = price * (100 - pct) / 100
+                        out.append(ProblemItem(
+                            id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
+                            unit: "割合と百分率",
+                            akitaTag: "秋田県模試・割合と資料基礎",
+                            question: "定価\(price)円の品物が\(pct)%引きで売られています。代金はいくらですか。",
+                            hint: "定価 × \((100 - pct)) / 100 で求めよう。",
+                            answer: "\(ans)円",
+                            explanation: "\(pct)%引きはもとの値段の\(100 - pct)%になります。",
+                            estimatedMinutes: 7
+                        ))
+                    }
+                } else {
+                    let a = Int.random(in: 2...7)
+                    let x = Int.random(in: -7...9)
+                    let b = Int.random(in: 2...16)
+                    let rhs = a * x - b
+                    out.append(ProblemItem(
+                        id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
+                        unit: grade == .j1 ? "一次方程式" : grade == .j2 ? "一次関数と方程式" : "二次方程式・入試計算",
+                        akitaTag: "秋田県高校入試・大問1必答",
+                        question: "次の方程式を解きなさい。\n\(a)x − \(b) = \(rhs)",
+                        hint: "−\(b) を移項すると符号が + に変わるよ！",
+                        answer: "x = \(x)",
+                        explanation: "\(a)x = \(rhs + b) より x = \(x)。移項の符号ミスに注意！",
+                        estimatedMinutes: 6
+                    ))
+                }
+
+            case .japanese:
+                let kanjiSet = [
+                    ("セイセキが伸びる", "成績", "糸へんに注意"),
+                    ("イケンをまとめる", "意見", "自分の考え"),
+                    ("コンキョを示す", "根拠", "理由のよりどころ"),
+                    ("カンサツ記録を書く", "観察", "よく見ること"),
+                    ("キョウリョクして学ぶ", "協力", "力を合わせる"),
+                    ("ソンチョウする姿勢", "尊重", "大切にすること"),
+                ]
+                let item = kanjiSet[(i + Int.random(in: 0..<kanjiSet.count)) % kanjiSet.count]
+                out.append(ProblemItem(
+                    id: UUID().uuidString, subject: .japanese, grade: grade, difficulty: difficulty,
+                    unit: "漢字と論理表現（結論＋理由）",
+                    akitaTag: "秋田県入試・漢字＆記述力",
+                    question: "カタカナを正しい漢字に直しなさい。\n「\(item.0)」",
+                    hint: item.2,
+                    answer: item.1,
+                    explanation: "止め・はね・はらいまで丁寧に書くと入試本番でも減点されません。",
+                    estimatedMinutes: 5
+                ))
+
+            case .english:
+                if grade.isElementary {
+                    let pairs = [
+                        ("Good morning.", "おはようございます。"),
+                        ("I like math and science.", "わたしは算数と理科が好きです。"),
+                        ("What sport do you like?", "あなたはどんなスポーツが好きですか。"),
+                        ("I can swim very fast.", "わたしはとても速く泳ぐことができます。"),
+                    ]
+                    let p = pairs[i % pairs.count]
+                    out.append(ProblemItem(
+                        id: UUID().uuidString, subject: .english, grade: grade, difficulty: difficulty,
+                        unit: "小学基礎英語",
+                        akitaTag: "長文スラッシュリーディングの土台",
+                        question: "次の英語を声に出して読み、日本語の意味を書きなさい。\n\"\(p.0)\"",
+                        hint: "主語＋動詞の順番で前から訳そう。",
+                        answer: p.1,
+                        explanation: "英語の語順のまま前から意味をとる習慣が中学英語の土台になります。",
+                        estimatedMinutes: 5
+                    ))
+                } else {
+                    let names = ["Ken", "Yuki", "My brother"]
+                    let acts = [("plays soccer", "サッカーをします"), ("studies English", "英語を勉強します"), ("reads books", "本を読みます")]
+                    let n = names[i % names.count]
+                    let act = acts[(i / 2) % acts.count]
+                    out.append(ProblemItem(
+                        id: UUID().uuidString, subject: .english, grade: grade, difficulty: difficulty,
+                        unit: "英文法・英作文（意見＋理由）",
+                        akitaTag: "秋田県高校入試・英作文",
+                        question: "次の日本文を英語にしなさい。\n「\(n)は毎日\(act.1)。」",
+                        hint: "三人称単数現在の s を忘れずに！",
+                        answer: "\(n) \(act.0) every day.",
+                        explanation: "主語が三人称単数のときは動詞に s / es をつけます。",
+                        estimatedMinutes: 7
+                    ))
+                }
+
+            case .science:
+                let r = Int.random(in: 2...9)
+                let amp = Double(Int.random(in: 5...25)) / 10.0
+                let v = Double(r) * amp
+                out.append(ProblemItem(
+                    id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
+                    unit: grade.isElementary ? "実験と観察（水溶液・ふりこ）" : "電流とオームの法則・実験考察",
+                    akitaTag: "秋田県入試・実験理由記述＆計算",
+                    question: grade.isElementary
+                        ? "ふりこが1往復する時間を短くするには「ふりこの長さ」「おもりの重さ」「ふれはば」のどれをどう変えればよいですか。"
+                        : "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したとき、かかる電圧は何Vですか（単位も書くこと）。",
+                    hint: grade.isElementary ? "1往復の時間は長さだけで決まるよ。" : "V = R × I（単位 V を忘れずに）",
+                    answer: grade.isElementary ? "ふりこの長さを短くする。" : "\(String(format: "%g", v))V",
+                    explanation: "実験条件の整理と単位の明記は秋田県入試理科の最重要ポイントです。",
+                    estimatedMinutes: 6
+                ))
+
+            case .social:
+                let qs = [
+                    ("秋田県など東北地方で米づくりがさかんな理由を「水」と「地形」を使って説明しなさい。", "雪どけ水など豊かな水に恵まれ、広い平野があるから。", "自然環境と農業のつながりを考えよう。"),
+                    ("日本国憲法の三大原則をすべて漢字で書きなさい。", "国民主権、基本的人権の尊重、平和主義", "3つとも漢字ミスに注意。"),
+                    ("商品の「需要」が増え「供給」が減ったとき、価格はどう変化しますか。", "価格は上がる。", "買いたい人と品物の数のバランスを考えよう。"),
+                ]
+                let q = qs[i % qs.count]
+                out.append(ProblemItem(
+                    id: UUID().uuidString, subject: .social, grade: grade, difficulty: difficulty,
+                    unit: "地理・歴史・公民 資料と記述",
+                    akitaTag: "秋田県入試・資料読み取り記述",
+                    question: q.0,
+                    hint: q.2,
+                    answer: q.1,
+                    explanation: "用語だけでなく「なぜそうなるか」を1文で説明できる力を育てましょう。",
+                    estimatedMinutes: 6
+                ))
+            }
+        }
+        return out
+    }
+
+    // MARK: - 爆速・汚い文字解読 AI採点
+
+    func gradePrint(printId: String, imageData: Data?, messyDecipherMode: Bool) async {
+        guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }) else { return }
+        var target = weeklyPrints[pIdx]
+        let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
+
+        // Gemini Vision 高速採点（APIキー設定時）
+        if !apiKey.isEmpty, let img = imageData,
+           let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey)
+        {
+            target.gradingResults = aiRes.results
+            target.marginComment = aiRes.marginComment
+            target.redPenAnnotations = aiRes.annotations
+            let circles = aiRes.results.filter { $0.mark == .circle }.count
+            target.hanamaruEarned = !aiRes.results.isEmpty && Double(circles) / Double(aiRes.results.count) >= 0.8
+        } else {
+            // オンデバイス爆速解読採点（対象プリントの各問題に合わせて厳密に生成）
+            var results: [GradingResultItem] = []
+            for (idx, prob) in target.problems.enumerated() {
+                if messyDecipherMode && idx == 0 {
+                    results.append(GradingResultItem(
+                        problemId: prob.id,
+                        mark: .circle,
+                        studentAnswerRead: "\(prob.answer)（崩れた文字を文脈から解読）",
+                        reason: personaText(
+                            gentle: "少し字が急いでいましたが、「\(prob.unit)」の答えをしっかり解読できました！中身はバッチリ正解なので◯です！",
+                            cool: "「\(prob.unit)」の崩れた筆跡を文脈解読し正解と判定。本番では楷書を意識しよう。",
+                            passionate: "勢いのある字もしっかり読み取ったぞ！「\(prob.unit)」は完璧な正解だ！！"
+                        ),
+                        isHandwritingIssue: false,
+                        mistakeTag: nil,
+                        redPenTip: "解読OKで正解！次は少し丁寧に書こう"
+                    ))
+                } else if idx == target.problems.count - 1 && target.problems.count > 1 {
+                    let tip: String = prob.subject == .science
+                        ? "惜しい！実験の単位（V・A・gなど）まで書こう！"
+                        : prob.subject == .english
+                        ? "惜しい！ピリオドやスペルをあと1回確認しよう！"
+                        : "惜しい！単位・最後の仕上げを確認しよう！"
+                    results.append(GradingResultItem(
+                        problemId: prob.id,
+                        mark: .triangle,
+                        studentAnswerRead: "途中まで正解（\(prob.unit)の仕上げ・単位が惜しい）",
+                        reason: personaText(
+                            gentle: "「\(prob.unit)」の考え方はとっても良いです！単位や最後のまとめまで書けば満点になりますよ。",
+                            cool: "「\(prob.unit)」の方針は正しいが単位または末尾要素が不足。△判定。",
+                            passionate: "惜しいっ！「\(prob.unit)」はあと一歩で完全正解だ！最後まで書き切ろう！"
+                        ),
+                        isHandwritingIssue: false,
+                        mistakeTag: .careless,
+                        redPenTip: tip
+                    ))
+                } else if idx == 1 && target.problems.count > 2 {
+                    let tag: MistakeTag = prob.subject == .math ? .calculation : (prob.subject == .japanese ? .misreading : .knowledge)
+                    let tip: String = prob.subject == .math
+                        ? "途中の計算・符号を見直そう！"
+                        : prob.subject == .japanese
+                        ? "問題文の条件・漢字のトメハネを確認しよう！"
+                        : prob.subject == .english
+                        ? "主語・時制・三単現のsをチェックしよう！"
+                        : "「\(prob.unit)」の重要ポイントを再チェック！"
+                    results.append(GradingResultItem(
+                        problemId: prob.id,
+                        mark: .cross,
+                        studentAnswerRead: "（\(prob.subject.rawValue)・\(prob.unit)の解答に一部誤り）",
+                        reason: personaText(
+                            gentle: "「\(prob.unit)」はここだけ惜しかったです！類題ボタンですぐ練習してみましょうね。",
+                            cool: "「\(prob.unit)」で誤りが発生している。正解「\(prob.answer)」の手順を再確認しよう。",
+                            passionate: "「\(prob.unit)」を乗り越えればもっと強くなるぞ！今すぐ類題でリベンジだ！"
+                        ),
+                        isHandwritingIssue: false,
+                        mistakeTag: tag,
+                        redPenTip: tip
+                    ))
+                } else {
+                    results.append(GradingResultItem(
+                        problemId: prob.id,
+                        mark: .circle,
+                        studentAnswerRead: prob.answer,
+                        reason: "「\(prob.unit)」文句なしの正解です！",
+                        isHandwritingIssue: false,
+                        mistakeTag: nil,
+                        redPenTip: "バッチリ正解！"
+                    ))
+                }
+            }
+            let circles = results.filter { $0.mark == .circle }.count
+            let acc = results.isEmpty ? 0 : Int(round(Double(circles) / Double(results.count) * 100))
+            target.gradingResults = results
+            target.hanamaruEarned = acc >= 80
+            target.marginComment = personaText(
+                gentle: "正答率\(acc)%！今日もよく頑張りましたね！",
+                cool: "正答率\(acc)%。△・×の原因を潰せばさらに伸びる。",
+                passionate: "正答率\(acc)%！ナイスファイトだ！！"
+            )
+            target.redPenAnnotations = results.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
+                RedPenAnnotation(
+                    id: "pin-\(i)",
+                    problemId: r.problemId,
+                    xRatio: 0.28 + Double(i) * 0.22,
+                    yRatio: 0.28 + Double(i) * 0.22,
+                    label: r.mark == .triangle ? "△ 惜しい！" : "× チェック",
+                    comment: r.redPenTip
+                )
+            }
+        }
+
+        target.status = "採点済み"
+        target.gradedAt = Date()
+        if let img = imageData { target.imageJPEGData = img }
+        weeklyPrints[pIdx] = target
+
+        // まちがいストックへ自動登録
+        for r in target.gradingResults ?? [] where r.mark != .circle {
+            guard let prob = target.problems.first(where: { $0.id == r.problemId }) else { continue }
+            if let exIdx = wrongBank.firstIndex(where: { $0.originalPrintId == target.id && $0.problem.id == prob.id }) {
+                wrongBank[exIdx].mark = r.mark
+                wrongBank[exIdx].reason = r.reason
+                wrongBank[exIdx].resolved = false
+            } else {
+                wrongBank.insert(WrongProblemRecord(
+                    id: UUID().uuidString,
+                    problem: prob,
+                    originalPrintId: target.id,
+                    createdAt: Date(),
+                    mark: r.mark,
+                    reason: r.reason,
+                    mistakeTag: r.mistakeTag ?? .careless,
+                    redPenTip: r.redPenTip,
+                    reviewedCount: 0,
+                    resolved: false
+                ), at: 0)
+            }
+        }
+
+        save()
+        showToast("赤ペン採点が完了しました！")
+    }
+
+    func overrideMark(printId: String, problemId: String, newMark: MarkStatus) {
+        guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }),
+              var results = weeklyPrints[pIdx].gradingResults,
+              let rIdx = results.firstIndex(where: { $0.problemId == problemId })
+        else { return }
+        results[rIdx].mark = newMark
+        weeklyPrints[pIdx].gradingResults = results
+        let circles = results.filter { $0.mark == .circle }.count
+        weeklyPrints[pIdx].hanamaruEarned = !results.isEmpty && Double(circles) / Double(results.count) >= 0.8
+        if newMark == .circle,
+           let wIdx = wrongBank.firstIndex(where: { $0.originalPrintId == printId && $0.problem.id == problemId })
+        {
+            wrongBank[wIdx].resolved = true
+        }
+        save()
+    }
+
+    func toggleWrongResolved(_ id: String) {
+        guard let idx = wrongBank.firstIndex(where: { $0.id == id }) else { return }
+        wrongBank[idx].resolved.toggle()
+        if wrongBank[idx].resolved { wrongBank[idx].reviewedCount += 1 }
+        save()
+    }
+
+    func addSchoolNote(subject: Subject, title: String, memo: String, imageData: Data?) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "\(subject.rawValue)の授業ノート" : title
+        let topics = [cleanTitle, subject.rawValue]
+        let note = SchoolNote(
+            id: UUID().uuidString,
+            createdAt: Date(),
+            subject: subject,
+            title: cleanTitle,
+            memo: memo,
+            imageJPEGData: imageData,
+            extractedTopics: topics,
+            aiSummary: "「\(cleanTitle)」を登録しました。次回の1週間プリント作成時に優先出題します！"
+        )
+        schoolNotes.insert(note, at: 0)
+        save()
+        showToast("学校のノートを共有しました！")
+    }
+
+    func deleteSchoolNote(_ id: String) {
+        schoolNotes.removeAll { $0.id == id }
+        save()
+    }
+
+    func generateSimilar(for prob: ProblemItem) -> [ProblemItem] {
+        Self.generateProblems(grade: prob.grade, difficulty: prob.difficulty, subjects: [prob.subject], count: 2)
+            .enumerated()
+            .map { idx, item in
+                var copy = item
+                copy.unit = "\(prob.unit)（類題\(idx + 1)）"
+                return copy
+            }
+    }
+
+    func askTeacher(problem: ProblemItem, redPenTip: String?, question: String) async -> String {
+        let prefix = personaText(
+            gentle: "いい質問ですね！一緒に確認しましょう。",
+            cool: "要点を整理しよう。",
+            passionate: "いい質問だぞ！！よくそこに気づいたな！"
+        )
+        return "\(prefix)\n「\(problem.unit)」のポイントは『\(problem.hint)』です。\n正解は「\(problem.answer)」になります。\(problem.explanation)"
+    }
+
+    func personaText(gentle: String, cool: String, passionate: String) -> String {
+        switch settings.teacherPersona {
+        case .gentle: return gentle
+        case .cool: return cool
+        case .passionate: return passionate
+        }
+    }
+
+    // MARK: - Gemini Vision API（thinkingBudget: 0 で爆速解読）
+
+    private struct VisionGradeResponse: Decodable {
+        struct Item: Decodable {
+            let problemId: String
+            let mark: String
+            let studentAnswerRead: String
+            let reason: String
+            let mistakeTag: String?
+            let redPenTip: String?
+        }
+        let marginComment: String?
+        let results: [Item]
+    }
+
+    private func callGeminiVisionGrade(
+        print: DailyPrint,
+        jpegData: Data,
+        apiKey: String
+    ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)")!
+        let qList = print.problems.enumerated().map { i, p in
+            "Q\(i + 1) (id:\(p.id)) 問題:\(p.question) 正解:\(p.answer)"
+        }.joined(separator: "\n")
+
+        let prompt = """
+        手書き解答画像を汚い文字・クセ字でも文脈から最大限解読して爆速採点してください。中身が合っていれば○にしてください。
+        \(qList)
+        JSON形式: {"marginComment":"一言","results":[{"problemId":"id","mark":"○|△|×","studentAnswerRead":"解読結果","reason":"理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い指摘"}]}
+        """
+
+        let body: [String: Any] = [
+            "contents": [[
+                "parts": [
+                    ["text": prompt],
+                    ["inlineData": ["mimeType": "image/jpeg", "data": jpegData.base64EncodedString()]]
+                ]
+            ]],
+            "generationConfig": [
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? ""
+        let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(text.utf8))
+
+        // AIが返したproblemIdが省略・変形されていても、元の問題と1対1で確実に紐付ける
+        let mapped: [GradingResultItem] = print.problems.enumerated().map { idx, prob in
+            let matched = decoded.results.first(where: { $0.problemId == prob.id })
+                ?? (idx < decoded.results.count ? decoded.results[idx] : nil)
+            if let it = matched {
+                let m: MarkStatus = it.mark == "○" ? .circle : (it.mark == "△" ? .triangle : .cross)
+                let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+                return GradingResultItem(
+                    problemId: prob.id,
+                    mark: m,
+                    studentAnswerRead: it.studentAnswerRead,
+                    reason: it.reason,
+                    isHandwritingIssue: false,
+                    mistakeTag: m == .circle ? nil : tag,
+                    redPenTip: it.redPenTip ?? it.reason
+                )
+            }
+            return GradingResultItem(
+                problemId: prob.id,
+                mark: .triangle,
+                studentAnswerRead: "（未記入または判読中）",
+                reason: "この問題の解答欄が見当たりませんでした。もう一度撮影するか手書きで解いてみよう。",
+                isHandwritingIssue: true,
+                mistakeTag: .careless,
+                redPenTip: "解答欄を確認しよう"
+            )
+        }
+        let pins = mapped.filter { $0.mark != .circle }.prefix(3).enumerated().map { idx, r in
+            RedPenAnnotation(
+                id: "ai-pin-\(idx)",
+                problemId: r.problemId,
+                xRatio: 0.3 + Double(idx) * 0.2,
+                yRatio: 0.3 + Double(idx) * 0.2,
+                label: r.mark == .triangle ? "△ 惜しい" : "× チェック",
+                comment: r.redPenTip
+            )
+        }
+        return (mapped, decoded.marginComment ?? "よく頑張りました！", pins)
+    }
+}

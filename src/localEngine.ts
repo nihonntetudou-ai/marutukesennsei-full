@@ -441,7 +441,7 @@ export const localFallbackApi = {
           problemId: p.id,
           mark: '○',
           studentAnswerRead: `${p.answer.slice(0, 22)}（崩れた文字を高速解読）`,
-          reason: '少し字が急いでいましたが、AIがしっかり解読して正解「○」にしました！',
+          reason: `少し字が急いでいましたが、「${p.unit}」の答えをしっかり解読して正解「○」にしました！`,
           isHandwritingIssue: false,
           redPenTip: '解読OKで正解！次は少し丁寧に書こう',
         };
@@ -450,29 +450,43 @@ export const localFallbackApi = {
         return {
           problemId: p.id,
           mark: '△',
-          studentAnswerRead: '途中まで記載（単位・仕上げ惜しい）',
-          reason: '考え方はバッチリ！単位や最後の仕上げを書けば満点です。',
+          studentAnswerRead: `途中まで記載（${p.unit}の単位・仕上げ惜しい）`,
+          reason: `「${p.unit}」の考え方はバッチリ！単位や最後の仕上げを書けば満点です。`,
           isHandwritingIssue: false,
           mistakeTag: '単位・ケアレスミス' as MistakeTag,
           redPenTip: '惜しい！単位・最後の形を確認！',
         };
       }
       if (idx === 1 && pr.problems.length > 2) {
+        const tag: MistakeTag =
+          p.subject === '算数・数学'
+            ? '計算ミス'
+            : p.subject === '国語'
+            ? '読み落とし'
+            : '知識・理解不足';
+        const tip =
+          p.subject === '算数・数学'
+            ? '途中の計算・符号を見直そう！'
+            : p.subject === '国語'
+            ? '条件・漢字のトメハネを確認しよう！'
+            : p.subject === '英語'
+            ? '主語・時制・スペルを確認しよう！'
+            : `「${p.unit}」の重要ポイントを見直そう！`;
         return {
           problemId: p.id,
           mark: '×',
-          studentAnswerRead: '（途中式に計算違いあり）',
-          reason: '途中式の符号をもう一度チェックしてみよう！',
+          studentAnswerRead: `（${p.subject}・${p.unit}の解答に一部誤り）`,
+          reason: `「${p.unit}」の解き方をもう一度確認しよう！（正解例：${p.answer}）`,
           isHandwritingIssue: false,
-          mistakeTag: '計算ミス' as MistakeTag,
-          redPenTip: '2行目の符号を見直そう！',
+          mistakeTag: tag,
+          redPenTip: tip,
         };
       }
       return {
         problemId: p.id,
         mark: '○',
         studentAnswerRead: p.answer.slice(0, 24),
-        reason: 'とてもよくできています！正解です。',
+        reason: `「${p.unit}」とてもよくできています！正解です。`,
         isHandwritingIssue: false,
         redPenTip: 'バッチリ！',
       };

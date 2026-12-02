@@ -419,6 +419,9 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                             <div className="font-bold text-sm text-stone-900">
                               問{idx + 1} [{prob.subject}] {prob.unit}
                             </div>
+                            <p className="text-xs text-stone-600 mt-0.5 line-clamp-2">
+                              {prob.question}
+                            </p>
                             {res.mistakeTag && res.mark !== '○' && (
                               <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
                                 <Tag className="w-3 h-3" />

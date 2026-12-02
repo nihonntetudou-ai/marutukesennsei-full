@@ -1,0 +1,254 @@
+import Foundation
+import SwiftUI
+
+enum GradeLevel: String, Codable, CaseIterable, Identifiable {
+    case e4 = "小4"
+    case e5 = "小5"
+    case e6 = "小6"
+    case j1 = "中1"
+    case j2 = "中2"
+    case j3 = "中3"
+    var id: String { rawValue }
+    var isElementary: Bool { self == .e4 || self == .e5 || self == .e6 }
+}
+
+enum Difficulty: String, Codable, CaseIterable, Identifiable {
+    case basic = "基礎"
+    case standard = "標準"
+    case advanced = "応用"
+    var id: String { rawValue }
+}
+
+enum Subject: String, Codable, CaseIterable, Identifiable {
+    case japanese = "国語"
+    case math = "算数・数学"
+    case english = "英語"
+    case science = "理科"
+    case social = "社会"
+    var id: String { rawValue }
+}
+
+enum MarkStatus: String, Codable, CaseIterable, Identifiable {
+    case circle = "○"
+    case triangle = "△"
+    case cross = "×"
+    var id: String { rawValue }
+}
+
+enum PaperSize: String, Codable, CaseIterable, Identifiable {
+    case a4 = "A4"
+    case b5 = "B5"
+    case b4 = "B4"
+    var id: String { rawValue }
+
+    var pageRect: CGRect {
+        switch self {
+        case .a4: return CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        case .b5: return CGRect(x: 0, y: 0, width: 515.9, height: 728.5)
+        case .b4: return CGRect(x: 0, y: 0, width: 728.5, height: 1031.8)
+        }
+    }
+}
+
+enum TeacherPersona: String, Codable, CaseIterable, Identifiable {
+    case gentle = "gentle"
+    case cool = "cool"
+    case passionate = "passionate"
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .gentle: return "褒めて伸ばす優しい先生"
+        case .cool: return "簡潔で論理的なクール先生"
+        case .passionate: return "熱血応援タイプの先生"
+        }
+    }
+
+    var sample: String {
+        switch self {
+        case .gentle: return "「よく頑張りました！次はここだけ直そうね」"
+        case .cool: return "「原因は移項の符号ミス。1行ずつ整理しよう」"
+        case .passionate: return "「いいぞ！その気合いだ！次は絶対満点だ！」"
+        }
+    }
+}
+
+enum MistakeTag: String, Codable, CaseIterable, Identifiable {
+    case calculation = "計算ミス"
+    case careless = "単位・ケアレスミス"
+    case misreading = "読み落とし"
+    case knowledge = "知識・理解不足"
+    var id: String { rawValue }
+}
+
+enum BillingCycle: String, Codable, CaseIterable, Identifiable {
+    case pass7d = "pass_7d"
+    case monthly = "monthly"
+    case yearly = "yearly"
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .pass7d: return "7日短期パス"
+        case .monthly: return "月額プラン"
+        case .yearly: return "年額プラン（2ヶ月分お得）"
+        }
+    }
+
+    var priceLabel: String {
+        switch self {
+        case .pass7d: return "¥250（買い切り・自動更新なし）"
+        case .monthly: return "¥780 / 月（7日間無料）"
+        case .yearly: return "¥7,800 / 年（7日間無料）"
+        }
+    }
+
+    var decimalAmount: NSDecimalNumber {
+        switch self {
+        case .pass7d: return NSDecimalNumber(string: "250")
+        case .monthly: return NSDecimalNumber(string: "780")
+        case .yearly: return NSDecimalNumber(string: "7800")
+        }
+    }
+}
+
+enum AccountRole: String, Codable, CaseIterable, Identifiable {
+    case student = "生徒"
+    case parent = "保護者"
+    case teacher = "個人塾の講師"
+    var id: String { rawValue }
+}
+
+struct UserAccount: Codable, Identifiable, Equatable {
+    var id: String
+    var username: String
+    var displayName: String
+    var role: AccountRole
+    var isPro: Bool
+    var billingCycle: BillingCycle?
+    var planExpiresAt: Date?
+    var passwordHash: String
+
+    var hasActivePro: Bool {
+        guard isPro else { return false }
+        if billingCycle == .pass7d, let exp = planExpiresAt {
+            return Date() < exp
+        }
+        return true
+    }
+}
+
+struct ProblemItem: Codable, Identifiable, Equatable {
+    var id: String
+    var subject: Subject
+    var grade: GradeLevel
+    var difficulty: Difficulty
+    var unit: String
+    var akitaTag: String
+    var question: String
+    var hint: String
+    var answer: String
+    var explanation: String
+    var estimatedMinutes: Int
+}
+
+struct RedPenAnnotation: Codable, Identifiable, Equatable {
+    var id: String
+    var problemId: String
+    var xRatio: Double
+    var yRatio: Double
+    var label: String
+    var comment: String
+}
+
+struct GradingResultItem: Codable, Identifiable, Equatable {
+    var id: String { problemId }
+    var problemId: String
+    var mark: MarkStatus
+    var studentAnswerRead: String
+    var reason: String
+    var isHandwritingIssue: Bool
+    var mistakeTag: MistakeTag?
+    var redPenTip: String
+}
+
+struct DailyPrint: Codable, Identifiable, Equatable {
+    var id: String
+    var dayIndex: Int
+    var dateStr: String
+    var title: String
+    var grade: GradeLevel
+    var difficulty: Difficulty
+    var problems: [ProblemItem]
+    var status: String // "未印刷" | "印刷済み" | "採点済み"
+    var gradedAt: Date?
+    var imageJPEGData: Data?
+    var gradingResults: [GradingResultItem]?
+    var marginComment: String?
+    var hanamaruEarned: Bool?
+    var redPenAnnotations: [RedPenAnnotation]?
+}
+
+struct WrongProblemRecord: Codable, Identifiable, Equatable {
+    var id: String
+    var problem: ProblemItem
+    var originalPrintId: String
+    var createdAt: Date
+    var mark: MarkStatus
+    var reason: String
+    var mistakeTag: MistakeTag
+    var redPenTip: String
+    var reviewedCount: Int
+    var resolved: Bool
+
+    var daysSinceCreated: Int {
+        max(0, Calendar.current.dateComponents([.day], from: createdAt, to: Date()).day ?? 0)
+    }
+
+    var isDueForRevenge: Bool {
+        guard !resolved else { return false }
+        if daysSinceCreated >= 7 && reviewedCount < 2 { return true }
+        if daysSinceCreated >= 3 && reviewedCount < 1 { return true }
+        return false
+    }
+
+    var forgettingBadgeText: String {
+        if daysSinceCreated >= 7 && reviewedCount < 2 { return "忘却曲線：7日後リベンジ！" }
+        if daysSinceCreated >= 3 && reviewedCount < 1 { return "忘却曲線：3日後リベンジ！" }
+        return "\(daysSinceCreated)日前（3日後・7日後に再出題）"
+    }
+}
+
+struct SchoolNote: Codable, Identifiable, Equatable {
+    var id: String
+    var createdAt: Date
+    var subject: Subject
+    var title: String
+    var memo: String
+    var imageJPEGData: Data?
+    var extractedTopics: [String]
+    var aiSummary: String
+}
+
+struct StudySettings: Codable, Equatable {
+    var studentName: String = "学習者"
+    var grade: GradeLevel = .e5
+    var difficulty: Difficulty = .basic
+    var dailyTargetMinutes: Int = 60
+    var dailyProblemCount: Int = 5
+    var includeElementaryEnglish: Bool = true
+    var subjects: [Subject] = Subject.allCases
+    var reminderEnabled: Bool = true
+    var reminderHour: Int = 17
+    var reminderMinute: Int = 0
+    var paperSize: PaperSize = .a4
+    var schoolName: String = ""
+    var className: String = ""
+    var teacherPersona: TeacherPersona = .gentle
+}
+
+struct ChatMessageItem: Identifiable, Equatable {
+    let id = UUID()
+    let isUser: Bool
+    let text: String
+}

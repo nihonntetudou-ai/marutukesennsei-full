@@ -34,7 +34,6 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     description: 'iPhone/iPadアプリ内で Apple Pay から短期パスまたはサブスク契約できます。',
     maxDailyProblems: 1000,
     features: [
-      'Apple Liquid Glass UI（iOSアプリ専用デザイン）',
       '1日最大1,000問の大量問題作成',
       '手書きキャンバス入力＆赤ペンピンポイント添削',
       '赤ペン箇所タップでAI先生に即質問チャット',
@@ -97,7 +96,7 @@ export function getEffectiveAccess(planId: PlanId = 'free'): EffectiveAccess {
       canUseHandwritingCanvas: true,
       canUseSchoolNotes: true,
       reasonLabel: env.isNativeIOS
-        ? 'iOSアプリ版（Apple Pay契約中・Liquid Glass）'
+        ? 'iOSアプリ版（Apple Pay契約中）'
         : 'ホーム画面アプリ版（Apple Pay契約中）',
     };
   }
@@ -117,7 +116,7 @@ export function getEffectiveAccess(planId: PlanId = 'free'): EffectiveAccess {
     };
   }
 
-  // ブラウザ版は常に無料版のみ（Pro選択・Liquid Glass不可）
+  // ブラウザ版は常に無料版のみ（Pro選択不可）
   return {
     tier: 'free',
     isApp: false,

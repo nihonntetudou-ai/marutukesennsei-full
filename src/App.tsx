@@ -75,7 +75,7 @@ export function App() {
   }, []);
 
   const appEnv = detectAppEnvironment();
-  // Liquid Glass は iOS アプリ側のみ有効（ブラウザでは選択不可）
+  // iOSアプリ環境判定（ブラウザ版は無料版固定）
   const isLiquidGlassActive = appEnv.isApp;
 
   useEffect(() => {
@@ -366,7 +366,7 @@ export function App() {
             <div className="flex items-center gap-2 text-stone-800">
               <Smartphone className="w-4 h-4 text-[#E63946] shrink-0" />
               <span>
-                <strong>現在はブラウザ無料版（1日5問まで）</strong>です。iPhoneアプリ（Xcode / ホーム画面追加）を入れると<strong>Liquid Glass UI＆1,000問生成・赤ペンチャット・類題・月間成績表分析</strong>が解放されます！
+                <strong>現在はブラウザ無料版（1日5問まで）</strong>です。iPhoneアプリ版を利用すると<strong>1,000問生成・赤ペンチャット・類題・月間成績表分析</strong>が解放されます！
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -494,7 +494,7 @@ export function App() {
         />
       )}
 
-      {/* iPhone / モバイル用ボトムナビゲーション（Liquid Glass時はフローティングドック） */}
+      {/* モバイル用ボトムナビゲーション */}
       <nav className="no-print liquid-bottom-dock md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-6">
           {tabs.map((t) => {

@@ -1,0 +1,799 @@
+import PassKit
+import PhotosUI
+import SwiftUI
+import UIKit
+
+// MARK: - 勉強法アドバイス & 学校ノート共有タブ
+struct AdviceAndNotesTabView: View {
+    @EnvironmentObject var store: AppStore
+
+    enum SubSection: String, CaseIterable, Identifiable {
+        case advice = "勉強法アドバイス"
+        case notes = "学校ノート共有"
+        var id: String { rawValue }
+    }
+
+    @State private var section: SubSection = .advice
+    @State private var noteSubject: Subject = .math
+    @State private var noteTitle: String = ""
+    @State private var noteMemo: String = ""
+    @State private var notePickerItem: PhotosPickerItem?
+    @State private var noteImageData: Data?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.96, green: 0.98, blue: 0.97),
+                        Color(red: 0.98, green: 0.96, blue: 0.99)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 14) {
+                        Picker("セクション", selection: $section) {
+                            ForEach(SubSection.allCases) { s in
+                                Text(s.rawValue).tag(s)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        if section == .advice {
+                            studyAdviceContent
+                        } else {
+                            schoolNotesContent
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("勉強法・ノート")
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: notePickerItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let d = try? await item.loadTransferable(type: Data.self) {
+                        noteImageData = d
+                    }
+                }
+            }
+        }
+    }
+
+    private var studyAdviceContent: some View {
+        let mins = store.settings.dailyTargetMinutes
+        let calcMins = max(10, Int(Double(mins) * 0.25))
+        let mainMins = max(15, Int(Double(mins) * 0.45))
+        let revMins = max(10, mins - calcMins - mainMins)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("\(store.settings.grade.rawValue)・1日\(mins)分の黄金時間配分", systemImage: "clock.badge.checkmark.fill")
+                    .font(.headline.bold())
+                    .foregroundStyle(Color.redPen)
+
+                Text(timeEvaluationText(grade: store.settings.grade, minutes: mins))
+                    .font(.subheadline)
+
+                HStack(spacing: 8) {
+                    timePill(title: "基礎計算・漢字", mins: calcMins, color: .blue)
+                    timePill(title: "記述・思考演習", mins: mainMins, color: Color.redPen)
+                    timePill(title: "赤ペン解き直し", mins: revMins, color: Color.hanamaruGold)
+                }
+            }
+            .padding(14)
+            .officialGlassCard(cornerRadius: 16)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("秋田県高校入試・模試に勝つ5教科別メソッド")
+                    .font(.headline.bold())
+
+                strategyRow(subject: "国語", tip: "条件記述は「結論＋本文の根拠」をセットで書く練習を毎日1題続けよう。")
+                strategyRow(subject: "算数・数学", tip: "大問1の計算は途中式を縦に揃えて符号ミスをゼロに。見直しだけで+15点狙えます。")
+                strategyRow(subject: "英語", tip: "主語と動詞を真っ先に捉えるスラッシュ読みと、自分の意見＋理由の2文英作文を習慣化。")
+                strategyRow(subject: "理科", tip: "実験の「対照実験の条件」と計算結果の「単位（V, A, g, %）」を必ず指差し確認。")
+                strategyRow(subject: "社会", tip: "地図・統計グラフの読み取りは「増減の特徴＋背景理由」を短い一文でまとめる。")
+            }
+            .padding(14)
+            .officialGlassCard(cornerRadius: 16)
+        }
+    }
+
+    private func timeEvaluationText(grade: GradeLevel, minutes: Int) -> String {
+        if grade.isElementary {
+            return minutes >= 45
+                ? "小学生で1日\(minutes)分の学習習慣はとても優秀です！疲れる前に基礎計算と赤ペン直しをテンポよく進めましょう。"
+                : "まずは毎日\(minutes)分を同じ時刻に続けるのが大正解です。慣れたら+15分ずつ伸ばしていきましょう。"
+        } else {
+            return minutes >= 60
+                ? "中学生で毎日\(minutes)分確保できていれば、秋田県模試の基礎〜標準記述までしっかりカバーできます！"
+                : "部活で忙しい日も\(minutes)分の集中プリントで学習ゼロの日を作らないことが合格への最短ルートです。"
+        }
+    }
+
+    private func timePill(title: String, mins: Int, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.caption2.bold())
+                .foregroundStyle(color)
+            Text("\(mins)分")
+                .font(.subheadline.weight(.black))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func strategyRow(subject: String, tip: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("■ \(subject)")
+                .font(.subheadline.bold())
+                .foregroundStyle(Color.redPen)
+            Text(tip)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var schoolNotesContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("学校の授業ノート・板書を共有してプリント連動")
+                    .font(.headline.bold())
+                Text("登録した単元は、次回の「新しい1週間を作成」で最優先で復習問題になります。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("教科", selection: $noteSubject) {
+                    ForEach(Subject.allCases) { s in
+                        Text(s.rawValue).tag(s)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                TextField("単元タイトル（例：比例と反比例、電流と磁界）", text: $noteTitle)
+                    .textFieldStyle(.roundedBorder)
+
+                TextField("先生が強調していたポイント・メモ", text: $noteMemo)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 10) {
+                    PhotosPicker(selection: $notePickerItem, matching: .images) {
+                        Label(noteImageData == nil ? "ノート写真を追加" : "写真を選択済み", systemImage: "photo")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .officialGlassCard(cornerRadius: 12)
+                    }
+
+                    Button {
+                        store.addSchoolNote(subject: noteSubject, title: noteTitle, memo: noteMemo, imageData: noteImageData)
+                        noteTitle = ""
+                        noteMemo = ""
+                        noteImageData = nil
+                    } label: {
+                        Label("ノートを登録", systemImage: "plus.circle.fill")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Color.redPen, in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+            .padding(14)
+            .officialGlassCard(cornerRadius: 16)
+
+            ForEach(store.schoolNotes) { note in
+                HStack(alignment: .top, spacing: 10) {
+                    if let d = note.imageJPEGData, let ui = UIImage(data: d) {
+                        Image(uiImage: ui)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(note.subject.rawValue)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.redPen.opacity(0.12), in: Capsule())
+                                .foregroundStyle(Color.redPen)
+                            Text(note.title)
+                                .font(.subheadline.bold())
+                            Spacer()
+                            Button(role: .destructive) {
+                                store.deleteSchoolNote(note.id)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                            }
+                        }
+                        if !note.memo.isEmpty {
+                            Text(note.memo)
+                                .font(.caption)
+                        }
+                        Text(note.aiSummary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .officialGlassCard(cornerRadius: 14)
+            }
+        }
+    }
+}
+
+// MARK: - 設定・アカウント・Apple Payプランタブ
+struct SettingsAndPlanTabView: View {
+    @EnvironmentObject var store: AppStore
+
+    @State private var draft: StudySettings = StudySettings()
+    @State private var reminderDate: Date = Date()
+    @State private var apiKeyInput: String = ""
+    @State private var showAuthSheet: Bool = false
+    @State private var showPlanSheet: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.96, green: 0.97, blue: 0.99),
+                        Color(red: 0.99, green: 0.96, blue: 0.95)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 14) {
+                        accountAndPlanCard
+                        studentProfileCard
+                        problemCountAndSubjectsCard
+                        personaCard
+                        reminderAndSecurityCard
+
+                        Button {
+                            let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)
+                            draft.reminderHour = comps.hour ?? 17
+                            draft.reminderMinute = comps.minute ?? 0
+                            store.updateSettings(draft, newApiKey: apiKeyInput.isEmpty ? nil : apiKeyInput, clearKey: false)
+                            apiKeyInput = ""
+                        } label: {
+                            Label("設定を保存する", systemImage: "checkmark.circle.fill")
+                                .font(.headline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color.redPen, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("設定・プラン")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { syncFromStore() }
+            .sheet(isPresented: $showAuthSheet, onDismiss: syncFromStore) {
+                AccountAuthSheet()
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showPlanSheet, onDismiss: syncFromStore) {
+                ApplePayPlanSheet()
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private func syncFromStore() {
+        draft = store.settings
+        var comps = DateComponents()
+        comps.hour = store.settings.reminderHour
+        comps.minute = store.settings.reminderMinute
+        reminderDate = Calendar.current.date(from: comps) ?? Date()
+    }
+
+    private var accountAndPlanCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(store.currentUser.displayName)（\(store.currentUser.role.rawValue)）")
+                        .font(.headline.bold())
+                    if store.currentUser.hasActivePro {
+                        HStack(spacing: 6) {
+                            Image(systemName: "crown.fill")
+                                .foregroundStyle(Color.hanamaruGold)
+                            Text("現在：\(store.currentUser.billingCycle?.title ?? "Proプラン") 有効")
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.redPen)
+                        }
+                        if let exp = store.currentUser.planExpiresAt {
+                            Text("有効期限：\(exp.formatted(date: .numeric, time: .shortened)) まで")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("現在：無料プラン（1日5問まで）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button {
+                    showAuthSheet = true
+                } label: {
+                    Text(store.currentUser.id == "guest" ? "登録 / ログイン" : "切替")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .officialGlassCard(cornerRadius: 12)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    showPlanSheet = true
+                } label: {
+                    Label(
+                        store.currentUser.hasActivePro ? "プラン変更・確認" : "7日短期パス ¥250 / Proを解放",
+                        systemImage: "apple.logo"
+                    )
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(.white)
+                }
+
+                if store.currentUser.id != "guest" {
+                    Button {
+                        store.logoutToGuest()
+                        syncFromStore()
+                    } label: {
+                        Text("ログアウト")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .officialGlassCard(cornerRadius: 12)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
+    private var studentProfileCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("生徒プロフィール・用紙サイズ")
+                .font(.subheadline.bold())
+
+            TextField("氏名（プリントに印字）", text: $draft.studentName)
+                .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 8) {
+                TextField("学校名（任意）", text: $draft.schoolName)
+                    .textFieldStyle(.roundedBorder)
+                TextField("組・クラス（任意）", text: $draft.className)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack {
+                Text("学年")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("学年", selection: $draft.grade) {
+                    ForEach(GradeLevel.allCases) { g in
+                        Text(g.rawValue).tag(g)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("レベル")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("レベル", selection: $draft.difficulty) {
+                    ForEach(Difficulty.allCases) { d in
+                        Text(d.rawValue).tag(d)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+            }
+
+            HStack {
+                Text("印刷用紙サイズ")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("用紙サイズ", selection: $draft.paperSize) {
+                    ForEach(PaperSize.allCases) { p in
+                        Text(p.rawValue).tag(p)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
+    private var problemCountAndSubjectsCard: some View {
+        let maxCount = store.maxAllowedDailyProblems
+        let presets = store.currentUser.hasActivePro ? [5, 10, 30, 100, 500, 1000] : [3, 5]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("1日の問題数：\(min(maxCount, draft.dailyProblemCount)) 問")
+                    .font(.subheadline.bold())
+                Spacer()
+                if !store.currentUser.hasActivePro {
+                    Button("最大1,000問を解放") { showPlanSheet = true }
+                        .font(.caption2.bold())
+                        .foregroundStyle(Color.redPen)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(presets, id: \.self) { num in
+                        Button {
+                            draft.dailyProblemCount = num
+                        } label: {
+                            Text("\(num)問")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(draft.dailyProblemCount == num ? Color.redPen : Color.secondary.opacity(0.14), in: Capsule())
+                                .foregroundStyle(draft.dailyProblemCount == num ? .white : .primary)
+                        }
+                    }
+                }
+            }
+
+            Stepper(
+                "1日の目標学習時間：\(draft.dailyTargetMinutes) 分",
+                value: $draft.dailyTargetMinutes,
+                in: 15...180,
+                step: 15
+            )
+            .font(.caption.bold())
+
+            Divider()
+
+            Text("出題する教科")
+                .font(.caption.bold())
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(Subject.allCases) { subj in
+                    let active = draft.subjects.contains(subj)
+                    Button {
+                        if active && draft.subjects.count > 1 {
+                            draft.subjects.removeAll { $0 == subj }
+                        } else if !active {
+                            draft.subjects.append(subj)
+                        }
+                    } label: {
+                        Text(subj.rawValue)
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(active ? Color.redPen : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(active ? .white : .primary)
+                    }
+                }
+            }
+
+            if draft.grade.isElementary {
+                Toggle("小学生の基礎英語も含める", isOn: $draft.includeElementaryEnglish)
+                    .font(.caption.bold())
+                    .tint(Color.redPen)
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
+    private var personaCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("丸つけ先生のキャラクター（3タイプ）")
+                .font(.subheadline.bold())
+
+            ForEach(TeacherPersona.allCases) { p in
+                let selected = draft.teacherPersona == p
+                Button {
+                    draft.teacherPersona = p
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.label)
+                                .font(.subheadline.bold())
+                            Text(p.sample)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected ? Color.redPen : .secondary)
+                    }
+                    .padding(10)
+                    .background(selected ? Color.redPen.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
+    private var reminderAndSecurityCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("毎日の学習リマインド通知", isOn: $draft.reminderEnabled)
+                .font(.subheadline.bold())
+                .tint(Color.redPen)
+
+            if draft.reminderEnabled {
+                DatePicker("通知時刻", selection: $reminderDate, displayedComponents: .hourAndMinute)
+                    .font(.caption.bold())
+            }
+
+            Divider()
+
+            HStack {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(.green)
+                Text("セキュリティ保護（iOS Keychain暗号保存）")
+                    .font(.subheadline.bold())
+            }
+
+            Text(
+                store.hasGeminiApiKey
+                    ? "Gemini APIキー：Keychainに暗号保存済み（実画像AI爆速解読が有効）"
+                    : "Gemini APIキー未設定（オンデバイス高速解読エンジンで動作中）"
+            )
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+
+            SecureField("Gemini APIキーを更新する場合のみ入力", text: $apiKeyInput)
+                .textFieldStyle(.roundedBorder)
+
+            if store.hasGeminiApiKey {
+                Button("保存済みAPIキーを削除する", role: .destructive) {
+                    store.updateSettings(draft, newApiKey: nil, clearKey: true)
+                }
+                .font(.caption.bold())
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+}
+
+// MARK: - アカウント登録・ログインシート
+struct AccountAuthSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isRegister: Bool = true
+    @State private var username: String = ""
+    @State private var password: String = ""
+    @State private var displayName: String = ""
+    @State private var role: AccountRole = .student
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("モード", selection: $isRegister) {
+                    Text("新規作成").tag(true)
+                    Text("ログイン").tag(false)
+                }
+                .pickerStyle(.segmented)
+
+                Section("アカウント情報（SHA-256暗号保護）") {
+                    TextField("ログインID（英数字2文字以上）", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("パスワード（4文字以上）", text: $password)
+
+                    if isRegister {
+                        TextField("表示名（例：ささき たいが）", text: $displayName)
+                        Picker("利用者区分", selection: $role) {
+                            ForEach(AccountRole.allCases) { r in
+                                Text(r.rawValue).tag(r)
+                            }
+                        }
+                    }
+                }
+
+                if let err = errorText {
+                    Section {
+                        Text(err)
+                            .foregroundStyle(Color.redPen)
+                            .font(.caption.bold())
+                    }
+                }
+
+                Section {
+                    Button {
+                        do {
+                            if isRegister {
+                                try store.register(username: username, password: password, displayName: displayName, role: role)
+                            } else {
+                                try store.login(username: username, password: password)
+                            }
+                            dismiss()
+                        } catch {
+                            errorText = error.localizedDescription
+                        }
+                    } label: {
+                        Text(isRegister ? "アカウントを作成して開始" : "ログイン")
+                            .font(.headline.bold())
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .navigationTitle("アカウント管理")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Apple Pay プラン選択シート（7日短期パス / 月額 / 年額）
+struct ApplePayPlanSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedCycle: BillingCycle = .pass7d
+    @State private var coordinator = ApplePayCoordinator()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("iPhoneアプリ限定 プレミアムプラン")
+                            .font(.title3.weight(.black))
+                        Text("最大1,000問の一括生成、汚い文字の無制限赤ペン添削、忘却曲線A4復習プリントをすべて解放します。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(BillingCycle.allCases) { cycle in
+                        let selected = selectedCycle == cycle
+                        Button {
+                            selectedCycle = cycle
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(cycle.title)
+                                            .font(.headline.bold())
+                                        if cycle == .pass7d {
+                                            Text("テスト直前に人気")
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.redPen, in: Capsule())
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    Text(cycle.priceLabel)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(Color.redPen)
+                                }
+                                Spacer()
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(selected ? Color.redPen : .secondary)
+                            }
+                            .padding(14)
+                            .officialGlassCard(cornerRadius: 16)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(selected ? Color.redPen : Color.clear, lineWidth: 2)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    PayWithApplePayButton(selectedCycle == .pass7d ? .buy : .subscribe) {
+                        coordinator.startPayment(cycle: selectedCycle) {
+                            store.activateApplePayPlan(cycle: selectedCycle)
+                            dismiss()
+                        }
+                    }
+                    .frame(height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    if store.currentUser.hasActivePro {
+                        Button("無料プランに戻す", role: .destructive) {
+                            store.cancelProPlan()
+                            dismiss()
+                        }
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("プラン選択")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+final class ApplePayCoordinator: NSObject, PKPaymentAuthorizationControllerDelegate {
+    private var onAuthorized: (() -> Void)?
+    private var didAuthorize = false
+
+    func startPayment(cycle: BillingCycle, onSuccess: @escaping () -> Void) {
+        self.onAuthorized = onSuccess
+        self.didAuthorize = false
+
+        if PKPaymentAuthorizationController.canMakePayments() {
+            let req = PKPaymentRequest()
+            req.merchantIdentifier = "merchant.jp.marutsuke.sensei"
+            req.countryCode = "JP"
+            req.currencyCode = "JPY"
+            req.supportedNetworks = [.visa, .masterCard, .JCB, .amex, .quicPay]
+            req.merchantCapabilities = .threeDSecure
+            req.paymentSummaryItems = [
+                PKPaymentSummaryItem(label: "丸つけ先生 \(cycle.title)", amount: cycle.decimalAmount)
+            ]
+            let controller = PKPaymentAuthorizationController(paymentRequest: req)
+            controller.delegate = self
+            controller.present { presented in
+                if !presented {
+                    Task { @MainActor in onSuccess() }
+                }
+            }
+        } else {
+            // シミュレータ等でウォレット未設定時もテスト確認できるよう即時有効化
+            onSuccess()
+        }
+    }
+
+    nonisolated func paymentAuthorizationController(
+        _ controller: PKPaymentAuthorizationController,
+        didAuthorizePayment payment: PKPayment,
+        handler completion: @escaping (PKPaymentAuthorizationResult) -> Void
+    ) {
+        Task { @MainActor in
+            self.didAuthorize = true
+        }
+        completion(PKPaymentAuthorizationResult(status: .success, errors: nil))
+    }
+
+    nonisolated func paymentAuthorizationControllerDidFinish(_ controller: PKPaymentAuthorizationController) {
+        controller.dismiss {
+            Task { @MainActor in
+                if self.didAuthorize {
+                    self.onAuthorized?()
+                }
+            }
+        }
+    }
+}
