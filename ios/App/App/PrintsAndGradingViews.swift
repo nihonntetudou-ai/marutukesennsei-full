@@ -575,10 +575,17 @@ struct PrintsTabView: View {
                             }
 
                             Button {
-                                chatTip = g.redPenTip
-                                chatProblem = prob
+                                if store.currentUser.hasActivePro {
+                                    chatTip = g.redPenTip
+                                    chatProblem = prob
+                                } else {
+                                    showPlanSheet = true
+                                }
                             } label: {
-                                Label("先生に質問", systemImage: "bubble.left.and.bubble.right.fill")
+                                Label(
+                                    store.currentUser.hasActivePro ? "先生に質問" : "先生に質問 (Pro)",
+                                    systemImage: store.currentUser.hasActivePro ? "bubble.left.and.bubble.right.fill" : "lock.fill"
+                                )
                                     .font(.caption2.bold())
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
@@ -587,9 +594,16 @@ struct PrintsTabView: View {
                             }
 
                             Button {
-                                similarTarget = prob
+                                if store.currentUser.hasActivePro {
+                                    similarTarget = prob
+                                } else {
+                                    showPlanSheet = true
+                                }
                             } label: {
-                                Label("類題を解く", systemImage: "sparkles")
+                                Label(
+                                    store.currentUser.hasActivePro ? "類題を解く" : "類題を解く (Pro)",
+                                    systemImage: store.currentUser.hasActivePro ? "sparkles" : "lock.fill"
+                                )
                                     .font(.caption2.bold())
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
@@ -643,6 +657,7 @@ struct GradingSheetView: View {
     @State private var strokes: [DrawnStroke] = []
     @State private var messyDecipherMode: Bool = true
     @State private var isGrading: Bool = false
+    @State private var showPlanSheet: Bool = false
 
     private var latestPrint: DailyPrint {
         store.weeklyPrints.first(where: { $0.id == printItem.id }) ?? printItem
@@ -709,7 +724,34 @@ struct GradingSheetView: View {
                         HandwritingCanvasView(strokes: $strokes)
                     }
 
+                    if !store.currentUser.hasActivePro {
+                        HStack(spacing: 8) {
+                            Image(systemName: store.canGradeToday ? "info.circle.fill" : "lock.fill")
+                                .foregroundStyle(Color.redPen)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("無料プラン：本日の丸つけ残り \(store.remainingFreeGradesToday) / 2 回")
+                                    .font(.caption.bold())
+                                Text("Gemini AI高精度解読＆回数無制限はプレミアム（7日パス ¥250〜）で解放")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("解放") { showPlanSheet = true }
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.redPen, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .padding(10)
+                        .officialGlassCard(cornerRadius: 12)
+                    }
+
                     Button {
+                        if !store.canGradeToday {
+                            showPlanSheet = true
+                            return
+                        }
                         Task {
                             isGrading = true
                             let imgData: Data? = {
@@ -730,6 +772,9 @@ struct GradingSheetView: View {
                             if isGrading {
                                 ProgressView().tint(.white)
                                 Text("赤ペンで爆速解読中...")
+                            } else if !store.canGradeToday {
+                                Image(systemName: "lock.fill")
+                                Text("本日の無料上限に達しました（¥250〜で無制限解放）")
                             } else {
                                 Image(systemName: "bolt.fill")
                                 Text("赤ペンで爆速採点する")
@@ -738,7 +783,7 @@ struct GradingSheetView: View {
                         .font(.headline.bold())
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color.redPen, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(store.canGradeToday ? Color.redPen : Color.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .foregroundStyle(.white)
                     }
                     .disabled(isGrading)
@@ -760,6 +805,10 @@ struct GradingSheetView: View {
                 CameraImagePicker { data in
                     selectedImageData = data
                 }
+            }
+            .sheet(isPresented: $showPlanSheet) {
+                ApplePayPlanSheet()
+                    .environmentObject(store)
             }
             .onChange(of: pickerItem) { _, newVal in
                 guard let newVal else { return }
@@ -1084,12 +1133,13 @@ struct UnderstandingTestSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedSubject: Subject? = .math
-    @State private var questionCount: Int = 5
+    @State private var questionCount: Int = 3
     @State private var problems: [ProblemItem] = []
     @State private var stepsMap: [String: String] = [:]
     @State private var answersMap: [String: String] = [:]
     @State private var confidenceMap: [String: ConfidenceLevel] = [:]
     @State private var results: [StepTestResultItem]?
+    @State private var showPlanSheet: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -1115,10 +1165,21 @@ struct UnderstandingTestSheet: View {
                             HStack(spacing: 8) {
                                 Picker("問数", selection: $questionCount) {
                                     Text("3問").tag(3)
-                                    Text("5問").tag(5)
+                                    if store.currentUser.hasActivePro {
+                                        Text("5問").tag(5)
+                                        Text("10問").tag(10)
+                                    } else {
+                                        Text("5問🔒").tag(5)
+                                    }
                                 }
                                 .pickerStyle(.segmented)
-                                .frame(width: 130)
+                                .frame(width: store.currentUser.hasActivePro ? 170 : 140)
+                                .onChange(of: questionCount) { _, next in
+                                    if !store.currentUser.hasActivePro && next > 3 {
+                                        questionCount = 3
+                                        showPlanSheet = true
+                                    }
+                                }
 
                                 Button {
                                     rebuildTest()
@@ -1191,6 +1252,10 @@ struct UnderstandingTestSheet: View {
             }
             .onAppear {
                 if problems.isEmpty { rebuildTest() }
+            }
+            .sheet(isPresented: $showPlanSheet) {
+                ApplePayPlanSheet()
+                    .environmentObject(store)
             }
         }
     }
@@ -1297,22 +1362,38 @@ struct UnderstandingTestSheet: View {
                     Text(r.reason)
                         .font(.caption2)
 
-                    ForEach(r.stepsAnalyzed) { st in
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: st.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                                .foregroundStyle(st.ok ? .green : Color.redPen)
-                                .font(.caption)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("\(st.lineNumber)行目: \(st.line)")
-                                    .font(.caption2.monospaced().bold())
-                                Text(st.comment)
-                                    .font(.caption2)
-                                    .foregroundStyle(st.ok ? .secondary : Color.redPen)
+                    if store.currentUser.hasActivePro {
+                        ForEach(r.stepsAnalyzed) { st in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: st.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                                    .foregroundStyle(st.ok ? .green : Color.redPen)
+                                    .font(.caption)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(st.lineNumber)行目: \(st.line)")
+                                        .font(.caption2.monospaced().bold())
+                                    Text(st.comment)
+                                        .font(.caption2)
+                                        .foregroundStyle(st.ok ? .secondary : Color.redPen)
+                                }
                             }
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(st.ok ? Color.green.opacity(0.08) : Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .padding(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(st.ok ? Color.green.opacity(0.08) : Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    } else if !r.stepsAnalyzed.isEmpty {
+                        Button {
+                            showPlanSheet = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                Text("途中式の1行ごとの赤ペン指摘を見る（7日パス ¥250〜）")
+                            }
+                            .font(.caption2.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(8)
+                            .background(Color.hanamaruGold.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(.black)
+                        }
                     }
 
                     Text("【正解】\(prob.answer)")

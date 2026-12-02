@@ -426,6 +426,41 @@ app.put('/api/account/plan', (req, res) => {
   res.json({ user: sanitizeUser(user) });
 });
 
+// ================= Google / Apple ソーシャルログイン API =================
+
+app.post('/api/auth/oauth', authRateLimit, (req, res) => {
+  const store = loadStore();
+  const { provider, email, displayName, providerUserId, role } = req.body || {};
+  if (!['google', 'apple'].includes(provider)) {
+    return res.status(400).json({ error: 'サポートされていないログイン方式です' });
+  }
+  const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 80);
+  const sub = String(providerUserId || cleanEmail || `${provider}-${Date.now()}`).slice(0, 80);
+  const oauthKey = `${provider}:${sub}`;
+
+  let found = store.users.find((u) => u.oauthKey === oauthKey || (cleanEmail && u.username === cleanEmail));
+  if (!found) {
+    const label = provider === 'apple' ? 'Appleユーザー' : 'Googleユーザー';
+    const name = String(displayName || (cleanEmail ? cleanEmail.split('@')[0] : label)).trim().slice(0, 40);
+    found = {
+      id: `user-${provider}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      username: cleanEmail || `${provider}_${sub.slice(0, 12)}`,
+      displayName: name,
+      role: ['student', 'parent', 'teacher'].includes(role) ? role : 'student',
+      plan: 'free',
+      authProvider: provider,
+      oauthKey,
+      passwordHash: '',
+      createdAt: new Date().toISOString(),
+    };
+    store.users.push(found);
+    store.workspaces[found.id] = createAccountWorkspace(found.displayName);
+  }
+  const token = createSessionToken(store, found.id);
+  saveStore(store);
+  res.json({ token, user: sanitizeUser(found), provider });
+});
+
 // ================= アプリ状態・学習 API =================
 
 app.get('/api/state', (req, res) => {
@@ -441,18 +476,24 @@ app.get('/api/state', (req, res) => {
 app.put('/api/settings', (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   const incoming = { ...req.body };
-  // Gemini APIキー保護：空送信時は既存キーを維持し、明示削除フラグ時のみ消去
-  if (incoming.clearGeminiApiKey) {
+
+  // Gemini APIキーは課金（プレミアム）ユーザーのみ登録・利用可能
+  if (!pro) {
+    delete incoming.geminiApiKey;
+    delete incoming.clearGeminiApiKey;
+  } else if (incoming.clearGeminiApiKey) {
     incoming.geminiApiKey = '';
   } else if (!incoming.geminiApiKey) {
     incoming.geminiApiKey = db.settings.geminiApiKey || '';
   }
   delete incoming.clearGeminiApiKey;
   delete incoming.hasGeminiApiKey;
+  delete incoming.allowAiApi;
 
   // ブラウザ無料版または未契約時は1日最大5問に制限
-  if (!isProActive(req, user) && incoming.dailyProblemCount > 5) {
+  if (!pro && incoming.dailyProblemCount > 5) {
     incoming.dailyProblemCount = 5;
   }
   db.settings = { ...db.settings, ...incoming };
@@ -463,16 +504,19 @@ app.put('/api/settings', (req, res) => {
 app.post('/api/prints/generate-week', async (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   if (req.body?.settings) {
     const patch = { ...req.body.settings };
     delete patch.geminiApiKey;
     delete patch.hasGeminiApiKey;
     delete patch.clearGeminiApiKey;
+    delete patch.allowAiApi;
     db.settings = { ...db.settings, ...patch };
   }
   const effectiveSettings = {
     ...db.settings,
-    dailyProblemCount: isProActive(req, user)
+    allowAiApi: pro,
+    dailyProblemCount: pro
       ? Math.min(1000, Math.max(1, Number(db.settings.dailyProblemCount) || 5))
       : Math.min(5, Math.max(1, Number(db.settings.dailyProblemCount) || 5)),
   };
@@ -486,6 +530,19 @@ app.post('/api/prints/generate-week', async (req, res) => {
   saveStore(store);
   res.json({ source, weeklyPrints: db.weeklyPrints });
 });
+
+function checkAndIncrementFreeGradeQuota(db, isPro) {
+  if (isPro) return { allowed: true, remaining: 9999 };
+  const today = new Date().toISOString().slice(0, 10);
+  if (!db.dailyGradeUsage || db.dailyGradeUsage.date !== today) {
+    db.dailyGradeUsage = { date: today, count: 0 };
+  }
+  if (db.dailyGradeUsage.count >= 2) {
+    return { allowed: false, remaining: 0 };
+  }
+  db.dailyGradeUsage.count += 1;
+  return { allowed: true, remaining: Math.max(0, 2 - db.dailyGradeUsage.count) };
+}
 
 app.post('/api/prints/:id/mark-printed', (req, res) => {
   const store = loadStore();
@@ -501,9 +558,17 @@ app.post('/api/prints/:id/mark-printed', (req, res) => {
 
 app.post('/api/prints/:id/grade', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   const print = db.weeklyPrints.find((p) => p.id === req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
+
+  const quota = checkAndIncrementFreeGradeQuota(db, pro);
+  if (!quota.allowed) {
+    return res.status(403).json({
+      error: '無料プランの丸つけは1日2回までです。iPhoneアプリのプレミアム（7日パス ¥250〜）で無制限＆AI API採点が解放されます。',
+    });
+  }
 
   const { imageDataUrl, simulatedQuality } = req.body || {};
   if (!isValidImageDataUrl(imageDataUrl)) {
@@ -512,7 +577,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   const grading = await gradeUploadedPrint({
     print,
     imageDataUrl,
-    settings: db.settings,
+    settings: { ...db.settings, allowAiApi: pro },
     simulatedQuality,
   });
 
@@ -733,16 +798,22 @@ app.post('/api/advice', async (req, res) => {
 
 app.post('/api/problems/similar', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  if (!isProActive(req, user)) {
+    return res.status(403).json({ error: '類題生成はプレミアムプラン限定です' });
+  }
   const { problem } = req.body || {};
   if (!problem) return res.status(400).json({ error: 'problem is required' });
-  const result = await generateSimilarProblems({ problem, settings: db.settings });
+  const result = await generateSimilarProblems({ problem, settings: { ...db.settings, allowAiApi: true } });
   res.json(result);
 });
 
 app.post('/api/chat-question', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  if (!isProActive(req, user)) {
+    return res.status(403).json({ error: '先生チャットはプレミアムプラン限定です' });
+  }
   const { problem, studentAnswerRead, redPenComment, question, history } = req.body || {};
   if (!problem || !question) {
     return res.status(400).json({ error: 'problem and question are required' });
@@ -753,7 +824,7 @@ app.post('/api/chat-question', async (req, res) => {
     redPenComment,
     question,
     history,
-    settings: db.settings,
+    settings: { ...db.settings, allowAiApi: true },
   });
   res.json(result);
 });
@@ -909,13 +980,20 @@ app.post('/api/understanding-test/create', (req, res) => {
 
 app.post('/api/understanding-test/grade', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   const { items } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: '採点するテスト問題がありません' });
   }
+  const quota = checkAndIncrementFreeGradeQuota(db, pro);
+  if (!quota.allowed) {
+    return res.status(403).json({
+      error: '無料プランの採点・テスト診断は1日2回までです。プレミアムプランで無制限＆AI API診断を解放できます。',
+    });
+  }
 
-  const graded = await gradeStepByStepTest({ items, settings: db.settings });
+  const graded = await gradeStepByStepTest({ items, settings: { ...db.settings, allowAiApi: pro } });
   const wrongTips = [];
 
   for (const r of graded.results) {

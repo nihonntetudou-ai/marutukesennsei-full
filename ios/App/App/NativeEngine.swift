@@ -297,11 +297,41 @@ final class AppStore: ObservableObject {
     }
 
     var hasGeminiApiKey: Bool {
-        !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+        currentUser.hasActivePro && !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
     }
 
     var maxAllowedDailyProblems: Int {
         currentUser.hasActivePro ? 1000 : 5
+    }
+
+    private var gradeQuotaDateKey: String { "marutsuke_grade_date_\(currentUser.id)" }
+    private var gradeQuotaCountKey: String { "marutsuke_grade_count_\(currentUser.id)" }
+
+    var todayGradeCount: Int {
+        let today = PrintPDFService.todayString()
+        if UserDefaults.standard.string(forKey: gradeQuotaDateKey) != today {
+            return 0
+        }
+        return UserDefaults.standard.integer(forKey: gradeQuotaCountKey)
+    }
+
+    var remainingFreeGradesToday: Int {
+        currentUser.hasActivePro ? 9999 : max(0, 2 - todayGradeCount)
+    }
+
+    var canGradeToday: Bool {
+        currentUser.hasActivePro || todayGradeCount < 2
+    }
+
+    private func consumeFreeGradeQuotaIfNeeded() -> Bool {
+        if currentUser.hasActivePro { return true }
+        let today = PrintPDFService.todayString()
+        let cur = todayGradeCount
+        if cur >= 2 { return false }
+        UserDefaults.standard.set(today, forKey: gradeQuotaDateKey)
+        UserDefaults.standard.set(cur + 1, forKey: gradeQuotaCountKey)
+        objectWillChange.send()
+        return true
     }
 
     func showToast(_ msg: String) {
@@ -379,6 +409,30 @@ final class AppStore: ObservableObject {
         showToast("ログインしました！")
     }
 
+    func loginWithOAuth(provider: String, providerUserId: String, displayName: String, role: AccountRole) {
+        save()
+        let cleanKey = "\(provider)_\(providerUserId)".lowercased()
+        if let existing = accounts.first(where: { $0.username == cleanKey }) {
+            switchToAccount(existing)
+            showToast("\(provider == "apple" ? "Apple ID" : "Google")でログインしました！")
+            return
+        }
+        let fallbackName = provider == "apple" ? "Appleユーザー" : "Googleユーザー"
+        let newAcc = UserAccount(
+            id: "u-\(provider)-\(Int(Date().timeIntervalSince1970))",
+            username: cleanKey,
+            displayName: displayName.isEmpty ? fallbackName : displayName,
+            role: role,
+            isPro: false,
+            billingCycle: nil,
+            planExpiresAt: nil,
+            passwordHash: ""
+        )
+        accounts.append(newAcc)
+        switchToAccount(newAcc)
+        showToast("\(provider == "apple" ? "Apple ID" : "Google")でサインインしました！")
+    }
+
     func logoutToGuest() {
         save()
         if let guest = accounts.first(where: { $0.id == "guest" }) ?? accounts.first {
@@ -427,10 +481,13 @@ final class AppStore: ObservableObject {
         }
         settings = adjusted
         currentUser.displayName = adjusted.studentName
-        if clearKey {
-            KeychainHelper.saveApiKey("", account: currentUser.id)
-        } else if let k = newApiKey, !k.isEmpty {
-            KeychainHelper.saveApiKey(k, account: currentUser.id)
+        // Gemini APIキーは課金（プレミアム）ユーザーのみ登録・利用可能
+        if currentUser.hasActivePro {
+            if clearKey {
+                KeychainHelper.saveApiKey("", account: currentUser.id)
+            } else if let k = newApiKey, !k.isEmpty {
+                KeychainHelper.saveApiKey(k, account: currentUser.id)
+            }
         }
         save()
         scheduleReminderIfNeeded()
@@ -695,9 +752,14 @@ final class AppStore: ObservableObject {
     // MARK: - 爆速・汚い文字解読 AI採点（画像内の実際の問題を最優先で読み取る）
 
     func gradePrint(printId: String, imageData: Data?, messyDecipherMode: Bool) async {
+        guard consumeFreeGradeQuotaIfNeeded() else {
+            showToast("無料プランの丸つけは1日2回までです。プレミアム（¥250〜）で無制限＆AI採点を解放！")
+            return
+        }
         guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }) else { return }
         var target = weeklyPrints[pIdx]
-        let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
+        // Gemini API は課金（プレミアム）契約時のみ呼び出し許可
+        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
 
         // 1. Gemini Vision 高速採点（APIキー設定時：画像に写っている問題そのものを読み取って採点）
         if !apiKey.isEmpty, let img = imageData,

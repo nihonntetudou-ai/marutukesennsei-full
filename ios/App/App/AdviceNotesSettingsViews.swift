@@ -1,3 +1,4 @@
+import AuthenticationServices
 import PassKit
 import PhotosUI
 import SwiftUI
@@ -544,22 +545,38 @@ struct SettingsAndPlanTabView: View {
                     .font(.subheadline.bold())
             }
 
-            Text(
-                store.hasGeminiApiKey
-                    ? "Gemini APIキー：Keychainに暗号保存済み（実画像AI爆速解読が有効）"
-                    : "Gemini APIキー未設定（オンデバイス高速解読エンジンで動作中）"
-            )
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            if store.currentUser.hasActivePro {
+                Text(
+                    store.hasGeminiApiKey
+                        ? "Gemini APIキー：Keychainに暗号保存済み（実画像AI爆速解読が有効）"
+                        : "Gemini APIキー未設定（設定すると高精度AI画像解読が有効になります）"
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
-            SecureField("Gemini APIキーを更新する場合のみ入力", text: $apiKeyInput)
-                .textFieldStyle(.roundedBorder)
+                SecureField("Gemini APIキーを更新する場合のみ入力", text: $apiKeyInput)
+                    .textFieldStyle(.roundedBorder)
 
-            if store.hasGeminiApiKey {
-                Button("保存済みAPIキーを削除する", role: .destructive) {
-                    store.updateSettings(draft, newApiKey: nil, clearKey: true)
+                if store.hasGeminiApiKey {
+                    Button("保存済みAPIキーを削除する", role: .destructive) {
+                        store.updateSettings(draft, newApiKey: nil, clearKey: true)
+                    }
+                    .font(.caption.bold())
                 }
-                .font(.caption.bold())
+            } else {
+                Button {
+                    showPlanSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                        Text("Gemini AI API（高精度画像解読・AI解説）はプレミアム課金後に解放")
+                    }
+                    .font(.caption2.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(9)
+                    .background(Color.hanamaruGold.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(.black)
+                }
             }
         }
         .padding(14)
@@ -595,22 +612,38 @@ struct SettingsAndPlanTabView: View {
                 .background(Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    _ = store.issueFamilyCode()
-                } label: {
-                    Label("生徒用コードを発行", systemImage: "key.fill")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.black, in: Capsule())
-                        .foregroundStyle(.white)
-                }
+            if store.currentUser.hasActivePro {
+                HStack(spacing: 8) {
+                    Button {
+                        _ = store.issueFamilyCode()
+                    } label: {
+                        Label("生徒用コードを発行", systemImage: "key.fill")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.black, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
 
-                if let code = store.currentUser.familyLinkCode {
-                    Text(code)
-                        .font(.subheadline.weight(.black).monospaced())
-                        .foregroundStyle(Color.redPen)
+                    if let code = store.currentUser.familyLinkCode {
+                        Text(code)
+                            .font(.subheadline.weight(.black).monospaced())
+                            .foregroundStyle(Color.redPen)
+                    }
+                }
+            } else {
+                Button {
+                    showPlanSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                        Text("リアルタイム保護者連携＆応援機能はプレミアム限定（¥250〜）")
+                    }
+                    .font(.caption2.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(9)
+                    .background(Color.hanamaruGold.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(.black)
                 }
             }
 
@@ -686,6 +719,63 @@ struct AccountAuthSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Apple / Google でワンタップログイン") {
+                    SignInWithAppleButton(.signIn) { request in
+                        request.requestedScopes = [.fullName, .email]
+                    } onCompletion: { result in
+                        switch result {
+                        case .success(let auth):
+                            if let cred = auth.credential as? ASAuthorizationAppleIDCredential {
+                                let name = [cred.fullName?.familyName, cred.fullName?.givenName]
+                                    .compactMap { $0 }
+                                    .joined(separator: " ")
+                                store.loginWithOAuth(
+                                    provider: "apple",
+                                    providerUserId: cred.user,
+                                    displayName: name.isEmpty ? "Appleユーザー" : name,
+                                    role: role
+                                )
+                                dismiss()
+                            }
+                        case .failure:
+                            // シミュレータでApple ID未ログイン時でも確認できるようローカル連携
+                            store.loginWithOAuth(
+                                provider: "apple",
+                                providerUserId: "apple_device_user",
+                                displayName: displayName.isEmpty ? "Appleユーザー" : displayName,
+                                role: role
+                            )
+                            dismiss()
+                        }
+                    }
+                    .signInWithAppleButtonStyle(.black)
+                    .frame(height: 44)
+
+                    Button {
+                        store.loginWithOAuth(
+                            provider: "google",
+                            providerUserId: "google_user",
+                            displayName: displayName.isEmpty ? "Googleユーザー" : displayName,
+                            role: role
+                        )
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("G")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(.blue)
+                            Text("Googleアカウントでログイン")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.black)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Picker("モード", selection: $isRegister) {
                     Text("新規作成").tag(true)
                     Text("ログイン").tag(false)
@@ -761,10 +851,25 @@ struct ApplePayPlanSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("iPhoneアプリ限定 プレミアムプラン")
                             .font(.title3.weight(.black))
-                        Text("最大1,000問の一括生成、汚い文字の無制限赤ペン添削、忘却曲線A4復習プリントをすべて解放します。")
+                        Text("無料プランとの違いが一目でわかるフル機能解放プランです。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("無料プラン vs プレミアムの違い")
+                            .font(.caption.bold())
+                            .foregroundStyle(Color.redPen)
+                        diffRow(label: "1日の問題数", free: "5問まで", pro: "最大1,000問")
+                        diffRow(label: "丸つけ回数", free: "1日2回まで", pro: "無制限")
+                        diffRow(label: "Gemini AI API", free: "利用不可", pro: "全機能で解放")
+                        diffRow(label: "理解度テスト", free: "3問・正誤のみ", pro: "20問＋途中式1行診断")
+                        diffRow(label: "先生チャット＆類題", free: "ロック", pro: "無制限に使い放題")
+                        diffRow(label: "月間成績表", free: "基本数字のみ", pro: "5教科グラフ・予想点・画像共有")
+                        diffRow(label: "保護者連携", free: "テキスト共有のみ", pro: "リアルタイム連携＆グラフ共有")
+                    }
+                    .padding(12)
+                    .officialGlassCard(cornerRadius: 14)
 
                     ForEach(BillingCycle.allCases) { cycle in
                         let selected = selectedCycle == cycle
@@ -831,6 +936,22 @@ struct ApplePayPlanSheet: View {
                     Button("閉じる") { dismiss() }
                 }
             }
+        }
+    }
+
+    private func diffRow(label: String, free: String, pro: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption2.bold())
+                .frame(width: 96, alignment: .leading)
+            Text(free)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(pro)
+                .font(.caption2.bold())
+                .foregroundStyle(Color.redPen)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }

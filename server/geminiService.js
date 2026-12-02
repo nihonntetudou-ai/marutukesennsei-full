@@ -94,7 +94,7 @@ function parseDataUrl(dataUrl) {
 }
 
 export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank }) {
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   if (!apiKey || Number(settings.dailyProblemCount) > 20) {
     return {
       source: 'builtin',
@@ -239,7 +239,7 @@ ${wrongSummary || '特になし'}
 }
 
 export async function gradeUploadedPrint({ print, imageDataUrl, settings, simulatedQuality }) {
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   const parsedImg = parseDataUrl(imageDataUrl);
   const persona = getPersona(settings);
 
@@ -458,7 +458,7 @@ JSON形式で簡潔に返してください：
 }
 
 export async function generateSimilarProblems({ problem, settings }) {
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   if (apiKey) {
     try {
       const prompt = `あなたは「丸つけ先生」です。生徒がまちがえた次の問題の「数値や表現だけを変えた類題」を2問作成してください。
@@ -523,7 +523,7 @@ export async function answerQuestionInContext({
   settings,
 }) {
   const persona = getPersona(settings);
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
 
   if (apiKey) {
     try {
@@ -572,7 +572,7 @@ ${question}
 }
 
 export async function analyzeSchoolNote({ subject, title, memo, imageDataUrl, settings }) {
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   const parsedImg = parseDataUrl(imageDataUrl);
 
   if (apiKey) {
@@ -641,7 +641,7 @@ export async function generatePersonalizedAdvice({ settings, weeklyPrints, wrong
     : Math.max(75, settings.dailyTargetMinutes);
 
   const persona = getPersona(settings);
-  const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   if (apiKey) {
     try {
       const prompt = `あなたは秋田県の高校入試に詳しいAI教育アドバイザー「丸つけ先生」です。
@@ -1050,7 +1050,7 @@ function analyzeStepsLocally(problem, stepsText, studentAnswer, confidence) {
 }
 
 export async function gradeStepByStepTest({ items, settings }) {
-  const apiKey = settings?.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = settings?.allowAiApi === true ? (settings?.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   const localResults = items.map((it) =>
     analyzeStepsLocally(it.problem, it.steps, it.studentAnswer, it.confidence)
   );

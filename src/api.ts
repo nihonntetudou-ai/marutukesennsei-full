@@ -124,6 +124,23 @@ export async function loginAccount(payload: {
   }
 }
 
+export async function loginWithOAuth(payload: {
+  provider: 'google' | 'apple';
+  email?: string;
+  displayName?: string;
+  role?: AccountRole;
+}): Promise<{ token: string; user: UserAccount }> {
+  const res = await fastFetch(`${getBaseUrl()}/auth/oauth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'ソーシャルログインに失敗しました');
+  setAuthToken(data.token);
+  return data;
+}
+
 export async function logoutAccount(): Promise<void> {
   try {
     await fastFetch(`${getBaseUrl()}/auth/logout`, {
@@ -255,9 +272,18 @@ export async function gradePrint(
       },
       8000
     );
-    if (!res.ok) throw new Error('採点エラー');
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      if (res.status === 403 && errData.error) {
+        throw new Error(errData.error);
+      }
+      throw new Error(errData.error || '採点エラー');
+    }
     return res.json();
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('無料プラン')) {
+      throw err;
+    }
     return localFallbackApi.gradePrint(printId, payload);
   }
 }

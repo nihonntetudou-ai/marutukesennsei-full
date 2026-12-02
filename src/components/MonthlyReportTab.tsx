@@ -224,16 +224,16 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
   const handleDownloadImageCard = () => {
     const canvas = document.createElement('canvas');
     canvas.width = 960;
-    canvas.height = 640;
+    canvas.height = 820;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     // 背景
-    ctx.fillStyle = '#fafaf9';
-    ctx.fillRect(0, 0, 960, 640);
+    ctx.fillStyle = '#faf8f4';
+    ctx.fillRect(0, 0, 960, 820);
     ctx.strokeStyle = '#E63946';
     ctx.lineWidth = 8;
-    ctx.strokeRect(20, 20, 920, 600);
+    ctx.strokeRect(20, 20, 920, 780);
 
     ctx.fillStyle = '#E63946';
     ctx.font = 'bold 28px sans-serif';
@@ -265,46 +265,96 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
       ctx.fillText(b.v, x + 18, 230);
     });
 
-    // 予想点
+    // 予想点バー
     ctx.fillStyle = '#1c1917';
     ctx.font = 'bold 20px sans-serif';
     ctx.fillText(
       `テスト予想点：${activeReport.predicted_score.current}点  →  ケアレスミス0なら ${activeReport.predicted_score.potential_without_careless}点！`,
       52,
-      305
+      298
     );
 
-    // 教科別
-    ctx.font = '18px sans-serif';
-    ctx.fillStyle = '#44403c';
-    ctx.fillText(
-      `数学 ${activeReport.subject_scores.math}% ／ 英語 ${activeReport.subject_scores.english}% ／ 国語 ${activeReport.subject_scores.japanese}% ／ 理科 ${activeReport.subject_scores.science}% ／ 社会 ${activeReport.subject_scores.social}%`,
-      52,
-      350
-    );
+    // 左：5教科バランス 棒グラフ
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(52, 320, 420, 220);
+    ctx.strokeStyle = '#e7e5e4';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(52, 320, 420, 220);
+    ctx.fillStyle = '#1c1917';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('5教科バランス グラフ', 72, 350);
+
+    const subjBars = [
+      { label: '算数・数学', val: activeReport.subject_scores.math },
+      { label: '英語', val: activeReport.subject_scores.english },
+      { label: '国語', val: activeReport.subject_scores.japanese },
+      { label: '理科', val: activeReport.subject_scores.science },
+      { label: '社会', val: activeReport.subject_scores.social },
+    ];
+    subjBars.forEach((sb, idx) => {
+      const y = 376 + idx * 32;
+      ctx.fillStyle = '#44403c';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(sb.label, 72, y + 12);
+      ctx.fillStyle = '#f5f5f4';
+      ctx.fillRect(160, y, 230, 16);
+      ctx.fillStyle = '#E63946';
+      ctx.fillRect(160, y, Math.max(6, (230 * Math.min(100, sb.val)) / 100), 16);
+      ctx.fillStyle = '#E63946';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(`${sb.val}%`, 400, y + 13);
+    });
+
+    // 右：失点原因内訳 グラフ
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(492, 320, 416, 220);
+    ctx.strokeStyle = '#e7e5e4';
+    ctx.strokeRect(492, 320, 416, 220);
+    ctx.fillStyle = '#1c1917';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('失点原因の内訳（赤ペン分析）', 512, 350);
+
+    const mistakeBars = [
+      { label: '計算ミス', val: activeReport.mistake_breakdown.calculation_error, color: '#E63946' },
+      { label: 'ケアレスミス', val: activeReport.mistake_breakdown.careless_unit_spelling, color: '#F59E0B' },
+      { label: '知識不足', val: activeReport.mistake_breakdown.knowledge_gap, color: '#3B82F6' },
+      { label: '読み落とし', val: activeReport.mistake_breakdown.misreading, color: '#8B5CF6' },
+    ];
+    mistakeBars.forEach((mb, idx) => {
+      const y = 382 + idx * 36;
+      ctx.fillStyle = '#44403c';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(mb.label, 512, y + 12);
+      ctx.fillStyle = '#f5f5f4';
+      ctx.fillRect(620, y, 210, 16);
+      ctx.fillStyle = mb.color;
+      ctx.fillRect(620, y, Math.max(6, (210 * Math.min(100, mb.val)) / 100), 16);
+      ctx.fillStyle = '#292524';
+      ctx.fillText(`${mb.val}%`, 840, y + 13);
+    });
 
     // 先生総評
     ctx.fillStyle = '#fff1f2';
-    ctx.fillRect(52, 390, 856, 180);
+    ctx.fillRect(52, 565, 856, 200);
     ctx.strokeStyle = '#fecdd3';
-    ctx.strokeRect(52, 390, 856, 180);
+    ctx.strokeRect(52, 565, 856, 200);
     ctx.fillStyle = '#E63946';
     ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(`先生からの月間総評（${PERSONA_NAMES[activeReport.teacher_persona]}）`, 72, 426);
+    ctx.fillText(`先生からの月間総評（${PERSONA_NAMES[activeReport.teacher_persona]}）`, 72, 602);
 
     ctx.fillStyle = '#292524';
     ctx.font = '18px sans-serif';
     const text = activeReport.teacher_comment;
     const lineLen = 40;
-    for (let i = 0; i < 3; i++) {
-      ctx.fillText(text.slice(i * lineLen, (i + 1) * lineLen), 72, 466 + i * 32);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillText(text.slice(i * lineLen, (i + 1) * lineLen), 72, 640 + i * 30);
     }
 
     const link = document.createElement('a');
     link.download = `marutsuke-report-${activeReport.target_month}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
-    onNotify('成績表の画像カードを保存しました！');
+    onNotify('グラフ付き成績表の画像カードを保存しました！');
   };
 
   const handleShare = async () => {

@@ -23,6 +23,7 @@ import {
   getApiServerUrl,
   linkWithFamilyCode,
   loginAccount,
+  loginWithOAuth,
   logoutAccount,
   registerAccount,
   sendGuardianCheer,
@@ -374,6 +375,54 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                 onSubmit={handleAuthSubmit}
                 className="rounded-2xl border border-stone-200 p-5 space-y-3 bg-white"
               >
+                <div className="space-y-2 pb-2 border-b border-stone-200">
+                  <div className="text-[11px] font-bold text-stone-500">ワンタップでかんたんログイン</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError('');
+                        try {
+                          await loginWithOAuth({ provider: 'apple', role });
+                          await onReloadState();
+                          onNotify('Apple IDでサインインしました！');
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Appleログインエラー');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-black text-white text-xs font-bold hover:bg-stone-900 cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <span></span>
+                      <span>Appleでサインイン</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError('');
+                        try {
+                          await loginWithOAuth({ provider: 'google', role });
+                          await onReloadState();
+                          onNotify('Googleアカウントでログインしました！');
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Googleログインエラー');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-white border border-stone-300 text-stone-800 text-xs font-bold hover:bg-stone-50 cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <span className="font-extrabold text-blue-600">G</span>
+                      <span>Googleでログイン</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex gap-2 bg-stone-100 p-1 rounded-xl text-xs font-bold">
                   <button
                     type="button"

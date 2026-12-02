@@ -17,6 +17,7 @@ struct WrongBookTabView: View {
     @State private var chatTarget: ProblemItem?
     @State private var chatTip: String?
     @State private var similarTarget: ProblemItem?
+    @State private var showPlanSheet: Bool = false
 
     private var filteredItems: [WrongProblemRecord] {
         switch filter {
@@ -114,6 +115,10 @@ struct WrongBookTabView: View {
                 SimilarProblemsSheet(baseProblem: prob)
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showPlanSheet) {
+                ApplePayPlanSheet()
+                    .environmentObject(store)
+            }
         }
     }
 
@@ -163,9 +168,16 @@ struct WrongBookTabView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    similarTarget = item.problem
+                    if store.currentUser.hasActivePro {
+                        similarTarget = item.problem
+                    } else {
+                        showPlanSheet = true
+                    }
                 } label: {
-                    Label("類題練習", systemImage: "sparkles")
+                    Label(
+                        store.currentUser.hasActivePro ? "類題練習" : "類題(Pro)",
+                        systemImage: store.currentUser.hasActivePro ? "sparkles" : "lock.fill"
+                    )
                         .font(.caption.bold())
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -174,10 +186,17 @@ struct WrongBookTabView: View {
                 }
 
                 Button {
-                    chatTip = item.redPenTip
-                    chatTarget = item.problem
+                    if store.currentUser.hasActivePro {
+                        chatTip = item.redPenTip
+                        chatTarget = item.problem
+                    } else {
+                        showPlanSheet = true
+                    }
                 } label: {
-                    Label("先生に質問", systemImage: "bubble.left.fill")
+                    Label(
+                        store.currentUser.hasActivePro ? "先生に質問" : "質問(Pro)",
+                        systemImage: store.currentUser.hasActivePro ? "bubble.left.fill" : "lock.fill"
+                    )
                         .font(.caption.bold())
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -210,6 +229,7 @@ struct MonthlyReportTabView: View {
     @Binding var selectedTab: Int
     @State private var useSampleWhenEmpty: Bool = true
     @State private var renderedShareImage: Image?
+    @State private var showPlanSheet: Bool = false
 
     struct SubjectScorePoint: Identifiable {
         let id = UUID()
@@ -357,24 +377,52 @@ struct MonthlyReportTabView: View {
                         }
 
                         summaryGrid
-                        simulatorCard
-                        subjectChartCard
-                        trendAndMistakeCard
-                        weakTopicsCard
-                        teacherCommentCard
 
-                        if let shareImg = renderedShareImage {
-                            ShareLink(
-                                item: shareImg,
-                                preview: SharePreview("\(store.settings.studentName)さんの月間成績表", image: shareImg)
-                            ) {
-                                Label("保護者・LINEへ成績カードを画像で共有", systemImage: "square.and.arrow.up")
-                                    .font(.subheadline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 13)
-                                    .background(Color.redPen, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                    .foregroundStyle(.white)
+                        if store.currentUser.hasActivePro {
+                            simulatorCard
+                            subjectChartCard
+                            trendAndMistakeCard
+                            weakTopicsCard
+                            teacherCommentCard
+
+                            if let shareImg = renderedShareImage {
+                                ShareLink(
+                                    item: shareImg,
+                                    preview: SharePreview("\(store.settings.studentName)さんの月間成績表", image: shareImg)
+                                ) {
+                                    Label("保護者・LINEへ成績カードを画像で共有", systemImage: "square.and.arrow.up")
+                                        .font(.subheadline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 13)
+                                        .background(Color.redPen, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                        .foregroundStyle(.white)
+                                }
                             }
+                        } else {
+                            VStack(spacing: 12) {
+                                Image(systemName: "crown.fill")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(Color.hanamaruGold)
+                                Text("詳細グラフ・500点予想シミュレーター・成績カード共有はプレミアム限定")
+                                    .font(.subheadline.bold())
+                                    .multilineTextAlignment(.center)
+                                Text("無料プランでは上の基本サマリー（日数・解答数・正答率・花まる数）を確認できます。5教科分析や失点原因グラフ、画像共有は7日短期パス（¥250）または月額・年額プランで解放されます。")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Button {
+                                    showPlanSheet = true
+                                } label: {
+                                    Text("7日パス ¥250〜 で詳細分析を解放")
+                                        .font(.subheadline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 12)
+                                        .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .padding(18)
+                            .officialGlassCard(cornerRadius: 18)
                         }
                     }
                     .padding(14)
@@ -385,6 +433,10 @@ struct MonthlyReportTabView: View {
             .onAppear { refreshShareCard() }
             .onChange(of: store.weeklyPrints) { _, _ in refreshShareCard() }
             .onChange(of: useSampleWhenEmpty) { _, _ in refreshShareCard() }
+            .sheet(isPresented: $showPlanSheet) {
+                ApplePayPlanSheet()
+                    .environmentObject(store)
+            }
         }
     }
 
@@ -569,29 +621,127 @@ struct MonthlyReportTabView: View {
     private func refreshShareCard() {
         let m = summaryMetrics
         let sim = simulatorScores
-        let card = VStack(alignment: .leading, spacing: 12) {
+        let subjs = subjectData
+        let mistakes = mistakeData
+        let totalMistakes = max(1, mistakes.reduce(0) { $0 + $1.count })
+        let weaks = worstUnits
+
+        let card = VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("丸つけ先生 月間成績レポート")
-                    .font(.headline.bold())
-                    .foregroundStyle(Color.redPen)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("丸つけ先生 月間成績レポート")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(Color.redPen)
+                    Text("\(store.settings.studentName) さん（\(store.settings.grade.rawValue)・\(store.settings.difficulty.rawValue)）")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.black)
+                }
                 Spacer()
-                Text(store.settings.grade.rawValue)
-                    .font(.subheadline.bold())
-            }
-            Text("\(store.settings.studentName) さん")
-                .font(.title2.weight(.black))
-            HStack(spacing: 16) {
-                Text("学習 \(m.days)日")
-                Text("解答 \(m.totalQ)問")
-                Text("正答率 \(m.accuracy)%")
                 Text("花まる \(m.hanamaru)回")
+                    .font(.caption.weight(.black))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.hanamaruGold.opacity(0.22), in: Capsule())
+                    .foregroundStyle(Color.redPen)
             }
-            .font(.subheadline.bold())
-            Text("5教科推定：\(sim.current500)点 → 伸びしろ達成時 \(sim.potential500)点")
-                .font(.caption.bold())
-                .foregroundStyle(Color.redPen)
+
+            HStack(spacing: 10) {
+                shareStatBox(title: "学習日数", value: "\(m.days)日")
+                shareStatBox(title: "総解答数", value: "\(m.totalQ)問")
+                shareStatBox(title: "正答率", value: "\(m.accuracy)%")
+            }
+
+            // 5教科別正答率 棒グラフ
+            VStack(alignment: .leading, spacing: 6) {
+                Text("5教科バランス グラフ")
+                    .font(.caption.bold())
+                    .foregroundStyle(.black)
+                ForEach(subjs) { pt in
+                    HStack(spacing: 8) {
+                        Text(pt.subject)
+                            .font(.caption2.bold())
+                            .frame(width: 66, alignment: .leading)
+                            .foregroundStyle(.black)
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.gray.opacity(0.16))
+                                .frame(width: 190, height: 12)
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.redPen)
+                                .frame(width: max(6, 190 * CGFloat(pt.accuracy) / 100.0), height: 12)
+                        }
+                        Text("\(pt.accuracy)%")
+                            .font(.caption2.bold())
+                            .frame(width: 36, alignment: .trailing)
+                            .foregroundStyle(Color.redPen)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+
+            // 500点予想シミュレーターバー
+            VStack(alignment: .leading, spacing: 6) {
+                Text("秋田県模試 5教科予想点（500点満点）")
+                    .font(.caption.bold())
+                    .foregroundStyle(.black)
+                HStack {
+                    Text("現在 \(sim.current500)点")
+                        .font(.caption.bold())
+                    Spacer()
+                    Text("ケアレスゼロ時 \(sim.potential500)点（+\(sim.potential500 - sim.current500)点）")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(Color.redPen)
+                }
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.gray.opacity(0.16))
+                        .frame(width: 300, height: 14)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.hanamaruGold.opacity(0.6))
+                        .frame(width: 300 * CGFloat(sim.potential500) / 500.0, height: 14)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.redPen)
+                        .frame(width: 300 * CGFloat(sim.current500) / 500.0, height: 14)
+                }
+            }
+            .padding(10)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+
+            // 失点原因内訳グラフ
+            if !mistakes.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("失点原因の内訳（赤ペン分析）")
+                        .font(.caption.bold())
+                        .foregroundStyle(.black)
+                    ForEach(mistakes) { item in
+                        let pct = Int(round(Double(item.count) / Double(totalMistakes) * 100))
+                        HStack(spacing: 6) {
+                            Text(item.tag)
+                                .font(.caption2)
+                                .frame(width: 110, alignment: .leading)
+                                .foregroundStyle(.black)
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color.orange)
+                                .frame(width: max(8, 140 * CGFloat(pct) / 100.0), height: 9)
+                            Spacer()
+                            Text("\(pct)%")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("重点復習単元：\(weaks.joined(separator: " ／ "))")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.black)
+            }
         }
-        .padding(20)
+        .padding(18)
         .frame(width: 360, alignment: .leading)
         .background(Color.paperBg)
 
@@ -600,5 +750,19 @@ struct MonthlyReportTabView: View {
         if let uiImg = renderer.uiImage {
             renderedShareImage = Image(uiImage: uiImg)
         }
+    }
+
+    private func shareStatBox(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.gray)
+            Text(value)
+                .font(.subheadline.weight(.black))
+                .foregroundStyle(.black)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
     }
 }

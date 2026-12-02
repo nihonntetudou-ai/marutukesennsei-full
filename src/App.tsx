@@ -162,20 +162,24 @@ export function App() {
     printId: string,
     payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
   ) => {
-    const res = await gradePrint(printId, payload);
-    setState((prev) =>
-      prev
-        ? {
-            ...prev,
-            weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? res.print : p)),
-            wrongBank: res.wrongBank,
-            schoolNotes: res.schoolNotes ?? prev.schoolNotes,
-            lastAdvice: res.lastAdvice !== undefined ? res.lastAdvice : prev.lastAdvice,
-          }
-        : prev
-    );
-    setGradingTarget(res.print);
-    showToast('採点完了！まちがい集と勉強法・ノートにも保存しました。');
+    try {
+      const res = await gradePrint(printId, payload);
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? res.print : p)),
+              wrongBank: res.wrongBank,
+              schoolNotes: res.schoolNotes ?? prev.schoolNotes,
+              lastAdvice: res.lastAdvice !== undefined ? res.lastAdvice : prev.lastAdvice,
+            }
+          : prev
+      );
+      setGradingTarget(res.print);
+      showToast('採点完了！まちがい集と勉強法・ノートにも保存しました。');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '採点エラーが発生しました');
+    }
   };
 
   const handleOverrideMark = async (
