@@ -237,7 +237,13 @@ export async function markPrintAsPrinted(printId: string): Promise<DailyPrint> {
 export async function gradePrint(
   printId: string,
   payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
-): Promise<{ print: DailyPrint; wrongBank: AppState['wrongBank']; source: string }> {
+): Promise<{
+  print: DailyPrint;
+  wrongBank: AppState['wrongBank'];
+  schoolNotes?: AppState['schoolNotes'];
+  lastAdvice?: AppState['lastAdvice'];
+  source: string;
+}> {
   try {
     const res = await fastFetch(
       `${getBaseUrl()}/prints/${printId}/grade`,
@@ -397,4 +403,67 @@ export async function fetchMonthlyReport(
   } catch {
     return localFallbackApi.getMonthlyReport(month);
   }
+}
+
+export interface FamilySummaryData {
+  linked: boolean;
+  studentName?: string;
+  grade?: string;
+  gradedDays?: number;
+  totalAnswered?: number;
+  accuracy?: number;
+  unresolvedCount?: number;
+  weakUnits?: string[];
+  recentNotes?: { id: string; title: string; memo: string; createdAt: string }[];
+  cheerMessage?: string;
+}
+
+export async function generateFamilyCode(): Promise<{ code: string; expiresAt: number }> {
+  const res = await fastFetch(`${getBaseUrl()}/family/code`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+  });
+  if (!res.ok) throw new Error('連携コードの発行に失敗しました');
+  return res.json();
+}
+
+export async function linkWithFamilyCode(
+  code: string
+): Promise<{ linkedStudentName: string; linkedStudentId: string }> {
+  const res = await fastFetch(`${getBaseUrl()}/family/link`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ code }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '連携に失敗しました');
+  return data;
+}
+
+export async function unlinkFamily(): Promise<void> {
+  await fastFetch(`${getBaseUrl()}/family/unlink`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+}
+
+export async function fetchFamilySummary(): Promise<FamilySummaryData> {
+  try {
+    const res = await fastFetch(`${getBaseUrl()}/family/summary`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return { linked: false };
+    return res.json();
+  } catch {
+    return { linked: false };
+  }
+}
+
+export async function sendGuardianCheer(message: string): Promise<void> {
+  const res = await fastFetch(`${getBaseUrl()}/family/cheer`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ message }),
+  });
+  if (!res.ok) throw new Error('応援メッセージの送信に失敗しました');
 }

@@ -11,15 +11,23 @@ import {
   Sparkles,
   Server,
   Lock,
+  Users,
+  Heart,
 } from 'lucide-react';
 import { AccountRole, BillingCycle, PlanId, UserAccount } from '../types';
 import { detectAppEnvironment, EffectiveAccess, PLANS } from '../plans';
 import {
+  FamilySummaryData,
+  fetchFamilySummary,
+  generateFamilyCode,
   getApiServerUrl,
+  linkWithFamilyCode,
   loginAccount,
   logoutAccount,
   registerAccount,
+  sendGuardianCheer,
   setApiServerUrl,
+  unlinkFamily,
   updateAccountPlan,
   updateAccountProfile,
 } from '../api';
@@ -56,6 +64,17 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showApplePay, setShowApplePay] = useState(false);
+  const [familyCode, setFamilyCode] = useState('');
+  const [inputFamilyCode, setInputFamilyCode] = useState('');
+  const [familySummary, setFamilySummary] = useState<FamilySummaryData | null>(null);
+  const [cheerInput, setCheerInput] = useState('');
+
+  React.useEffect(() => {
+    fetchFamilySummary().then((res) => {
+      setFamilySummary(res);
+      if (res.cheerMessage) setCheerInput(res.cheerMessage);
+    });
+  }, [user?.id]);
 
   const env = detectAppEnvironment();
   const isGuest = !user || user.id === 'guest';
@@ -433,6 +452,132 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                   {authMode === 'register' ? 'アカウントを作成して始める' : 'ログインする'}
                 </button>
               </form>
+
+              {/* ========== 保護者連携パネル（暗号化コード方式） ========== */}
+              <div className="md:col-span-2 rounded-2xl border border-stone-200 p-5 space-y-4 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-sm text-stone-900 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#E63946]" />
+                    保護者との安全連携（学習状況・ノート・まちがい共有）
+                  </h4>
+                  <span className="text-[11px] text-stone-500">暗号化通信・いつでも解除可能</span>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  {/* 生徒側：連携コード発行 */}
+                  <div className="rounded-xl bg-stone-50 border border-stone-200 p-4 space-y-2.5">
+                    <div className="text-xs font-bold text-stone-800">生徒側：保護者用コードを発行</div>
+                    <p className="text-[11px] text-stone-500">
+                      保護者の端末で下のコードを入力すると、今週の達成率・まちがい集・ノートを共有できます。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await generateFamilyCode();
+                          setFamilyCode(res.code);
+                          onNotify('保護者連携コードを発行しました！');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : '発行エラー');
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl bg-stone-900 text-white text-xs font-bold hover:bg-stone-800 cursor-pointer"
+                    >
+                      8桁の連携コードを発行
+                    </button>
+                    {familyCode && (
+                      <div className="p-2.5 rounded-lg bg-white border border-rose-200 text-center font-mono text-base font-extrabold text-[#E63946] tracking-wider">
+                        {familyCode}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 保護者側：コード入力 & 連携中サマリー */}
+                  <div className="rounded-xl bg-rose-50/40 border border-rose-200/70 p-4 space-y-2.5">
+                    <div className="text-xs font-bold text-stone-800">保護者側：コードで連携・学習を確認</div>
+                    {!familySummary?.linked ? (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={inputFamilyCode}
+                          onChange={(e) => setInputFamilyCode(e.target.value)}
+                          placeholder="例: MR-1234-ABCD"
+                          className="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await linkWithFamilyCode(inputFamilyCode);
+                              const sum = await fetchFamilySummary();
+                              setFamilySummary(sum);
+                              onNotify('生徒アカウントと連携しました！');
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : '連携エラー');
+                            }
+                          }}
+                          className="px-3 py-2 rounded-xl bg-[#E63946] text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                        >
+                          連携する
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-stone-900">
+                            連携中：{familySummary.studentName}（{familySummary.grade}）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await unlinkFamily();
+                              setFamilySummary({ linked: false });
+                              onNotify('保護者連携を解除しました');
+                            }}
+                            className="text-[11px] text-stone-500 underline cursor-pointer"
+                          >
+                            解除
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="bg-white rounded-lg p-2 border border-rose-100">
+                            <div className="text-[10px] text-stone-500">採点日数</div>
+                            <div className="font-extrabold text-stone-900">{familySummary.gradedDays}日</div>
+                          </div>
+                          <div className="bg-white rounded-lg p-2 border border-rose-100">
+                            <div className="text-[10px] text-stone-500">正答率</div>
+                            <div className="font-extrabold text-[#E63946]">{familySummary.accuracy}%</div>
+                          </div>
+                          <div className="bg-white rounded-lg p-2 border border-rose-100">
+                            <div className="text-[10px] text-stone-500">未復習</div>
+                            <div className="font-extrabold text-stone-900">{familySummary.unresolvedCount}問</div>
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={cheerInput}
+                            onChange={(e) => setCheerInput(e.target.value)}
+                            placeholder="応援メッセージを送る..."
+                            className="flex-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await sendGuardianCheer(cheerInput);
+                              onNotify('応援メッセージを送りました！');
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E63946] text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Heart className="w-3 h-3" />
+                            送信
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

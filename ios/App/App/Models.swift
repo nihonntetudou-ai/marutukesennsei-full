@@ -128,6 +128,9 @@ struct UserAccount: Codable, Identifiable, Equatable {
     var billingCycle: BillingCycle?
     var planExpiresAt: Date?
     var passwordHash: String
+    var familyLinkCode: String? = nil
+    var linkedStudentId: String? = nil
+    var guardianCheerMessage: String? = nil
 
     var hasActivePro: Bool {
         guard isPro else { return false }

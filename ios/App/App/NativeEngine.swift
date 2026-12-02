@@ -38,6 +38,39 @@ enum KeychainHelper {
         guard status == errSecSuccess, let data = item as? Data else { return "" }
         return String(data: data, encoding: .utf8) ?? ""
     }
+
+    static func loadOrCreateMasterKey() -> SymmetricKey {
+        let keyAccount = "marutsuke_master_aes_key"
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: keyAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data, data.count == 32
+        {
+            return SymmetricKey(data: data)
+        }
+        let fresh = SymmetricKey(size: .bits256)
+        let raw = fresh.withUnsafeBytes { Data($0) }
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: keyAccount,
+            kSecValueData as String: raw,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: keyAccount,
+        ] as CFDictionary)
+        SecItemAdd(addQuery as CFDictionary, nil)
+        return fresh
+    }
 }
 
 // MARK: - 学校プリント風 PDF生成 & AirPrint
@@ -199,15 +232,32 @@ final class AppStore: ObservableObject {
     private var wrongMap: [String: [WrongProblemRecord]] = [:]
     private var notesMap: [String: [SchoolNote]] = [:]
 
-    private let fileURL: URL = {
+    private let encFileURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("marutsuke_native_v1.enc")
+    }()
+
+    private let legacyFileURL: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return dir.appendingPathComponent("marutsuke_native_v1.json")
     }()
 
     init() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode(PersistedData.self, from: data),
+        let masterKey = KeychainHelper.loadOrCreateMasterKey()
+        var decodedData: PersistedData?
+
+        if let encData = try? Data(contentsOf: encFileURL),
+           let sealedBox = try? AES.GCM.SealedBox(combined: encData),
+           let plain = try? AES.GCM.open(sealedBox, using: masterKey)
+        {
+            decodedData = try? JSONDecoder().decode(PersistedData.self, from: plain)
+        } else if let plainLegacy = try? Data(contentsOf: legacyFileURL) {
+            decodedData = try? JSONDecoder().decode(PersistedData.self, from: plainLegacy)
+            try? FileManager.default.removeItem(at: legacyFileURL)
+        }
+
+        if let decoded = decodedData,
            let active = decoded.accounts.first(where: { $0.id == decoded.currentUserId }) ?? decoded.accounts.first
         {
             self.accounts = decoded.accounts
@@ -222,6 +272,7 @@ final class AppStore: ObservableObject {
             self.weeklyPrints = decoded.printsByUser[active.id] ?? Self.generateWeek(settings: s, notes: [], wrong: [])
             self.wrongBank = decoded.wrongByUser[active.id] ?? []
             self.schoolNotes = decoded.notesByUser[active.id] ?? []
+            save()
         } else {
             let guest = UserAccount(
                 id: "guest",
@@ -278,8 +329,11 @@ final class AppStore: ObservableObject {
             wrongByUser: wrongMap,
             notesByUser: notesMap
         )
-        if let data = try? JSONEncoder().encode(payload) {
-            try? data.write(to: fileURL, options: .atomic)
+        if let data = try? JSONEncoder().encode(payload),
+           let sealed = try? AES.GCM.seal(data, using: KeychainHelper.loadOrCreateMasterKey()),
+           let combined = sealed.combined
+        {
+            try? combined.write(to: encFileURL, options: [.atomic, .completeFileProtection])
         }
     }
 
@@ -819,9 +873,23 @@ final class AppStore: ObservableObject {
         if let img = imageData { target.imageJPEGData = img }
         weeklyPrints[pIdx] = target
 
-        // まちがいストックへ自動登録
+        // まちがいストックへ自動登録（画像直接読み取り問題も含む）
+        var wrongTips: [String] = []
         for r in target.gradingResults ?? [] where r.mark != .circle {
-            guard let prob = target.problems.first(where: { $0.id == r.problemId }) else { continue }
+            let prob = target.problems.first(where: { $0.id == r.problemId }) ?? ProblemItem(
+                id: r.problemId,
+                subject: target.problems.first?.subject ?? .math,
+                grade: target.grade,
+                difficulty: target.difficulty,
+                unit: "画像直接採点",
+                akitaTag: "写真読み取り採点",
+                question: r.detectedQuestion ?? "画像から読み取った問題",
+                hint: r.redPenTip,
+                answer: r.studentAnswerRead,
+                explanation: r.reason,
+                estimatedMinutes: 5
+            )
+            wrongTips.append("【\(prob.unit)】\(r.redPenTip)")
             if let exIdx = wrongBank.firstIndex(where: { $0.originalPrintId == target.id && $0.problem.id == prob.id }) {
                 wrongBank[exIdx].mark = r.mark
                 wrongBank[exIdx].reason = r.reason
@@ -842,8 +910,87 @@ final class AppStore: ObservableObject {
             }
         }
 
+        // 勉強法・ノートにも採点振り返りを自動保存
+        let noteId = "grade-note-\(target.id)"
+        let noteTitle = wrongTips.isEmpty ? "【赤ペン満点達成】\(target.title)" : "【赤ペン振り返り】\(target.title)"
+        let noteMemo = wrongTips.isEmpty
+            ? (target.marginComment ?? "全問しっかり正解できました！")
+            : wrongTips.prefix(4).joined(separator: " ／ ")
+        let autoNote = SchoolNote(
+            id: noteId,
+            createdAt: Date(),
+            subject: target.problems.first?.subject ?? .math,
+            title: noteTitle,
+            memo: noteMemo,
+            imageJPEGData: nil,
+            extractedTopics: [target.grade.rawValue, "赤ペン振り返り"],
+            aiSummary: wrongTips.isEmpty
+                ? "素晴らしい正答率です！この調子で次のプリントも進めましょう。"
+                : "今回の赤ペン採点で \(wrongTips.count) 問の復習ポイントが見つかりました。まちがい集と勉強法に自動反映済みです！"
+        )
+        if let nIdx = schoolNotes.firstIndex(where: { $0.id == noteId }) {
+            schoolNotes[nIdx] = autoNote
+        } else {
+            schoolNotes.insert(autoNote, at: 0)
+        }
+
         save()
-        showToast("赤ペン採点が完了しました！")
+        showToast("採点完了！まちがい集と勉強法・ノートにも保存しました")
+    }
+
+    // MARK: - 保護者安全連携（暗号乱数コードペアリング）
+
+    func issueFamilyCode() -> String {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let hex = bytes.map { String(format: "%02X", $0) }.joined()
+        let code = "MR-\(hex.prefix(4))-\(hex.suffix(4))"
+        currentUser.familyLinkCode = code
+        save()
+        showToast("保護者連携コードを発行しました")
+        return code
+    }
+
+    func linkWithFamilyCode(_ input: String) -> Bool {
+        let clean = input.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard let student = accounts.first(where: { $0.familyLinkCode == clean && $0.id != currentUser.id }) else {
+            showToast("連携コードが見つかりません")
+            return false
+        }
+        currentUser.linkedStudentId = student.id
+        save()
+        showToast("\(student.displayName)さんと連携しました！")
+        return true
+    }
+
+    func unlinkFamily() {
+        currentUser.linkedStudentId = nil
+        currentUser.familyLinkCode = nil
+        save()
+        showToast("保護者連携を解除しました")
+    }
+
+    func linkedStudentSummary() -> (name: String, grade: String, gradedDays: Int, accuracy: Int, unresolved: Int, cheer: String)? {
+        guard let sid = currentUser.linkedStudentId,
+              let student = accounts.first(where: { $0.id == sid })
+        else { return nil }
+        let sPrints = printsMap[sid] ?? []
+        let graded = sPrints.filter { $0.status == "採点済み" }
+        let allRes = graded.flatMap { $0.gradingResults ?? [] }
+        let ok = allRes.filter { $0.mark == .circle }.count
+        let acc = allRes.isEmpty ? 0 : Int(round(Double(ok) / Double(allRes.count) * 100))
+        let unresolved = (wrongMap[sid] ?? []).filter { !$0.resolved }.count
+        let sGrade = settingsMap[sid]?.grade.rawValue ?? "小5"
+        return (student.displayName, sGrade, graded.count, acc, unresolved, student.guardianCheerMessage ?? "")
+    }
+
+    func sendGuardianCheer(_ message: String) {
+        guard let sid = currentUser.linkedStudentId,
+              let idx = accounts.firstIndex(where: { $0.id == sid })
+        else { return }
+        accounts[idx].guardianCheerMessage = message
+        save()
+        showToast("応援メッセージを送りました！")
     }
 
     func overrideMark(printId: String, problemId: String, newMark: MarkStatus) {

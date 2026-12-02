@@ -167,11 +167,13 @@ export function App() {
             ...prev,
             weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? res.print : p)),
             wrongBank: res.wrongBank,
+            schoolNotes: res.schoolNotes ?? prev.schoolNotes,
+            lastAdvice: res.lastAdvice !== undefined ? res.lastAdvice : prev.lastAdvice,
           }
         : prev
     );
     setGradingTarget(res.print);
-    showToast('採点が完了しました！×と△は「まちがい集」に追加されました。');
+    showToast('採点完了！まちがい集と勉強法・ノートにも保存しました。');
   };
 
   const handleOverrideMark = async (

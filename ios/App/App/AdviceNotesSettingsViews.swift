@@ -232,6 +232,8 @@ struct SettingsAndPlanTabView: View {
     @State private var apiKeyInput: String = ""
     @State private var showAuthSheet: Bool = false
     @State private var showPlanSheet: Bool = false
+    @State private var familyCodeInput: String = ""
+    @State private var cheerInput: String = ""
 
     var body: some View {
         NavigationStack {
@@ -244,6 +246,7 @@ struct SettingsAndPlanTabView: View {
                         studentProfileCard
                         problemCountAndSubjectsCard
                         personaCard
+                        familyLinkCard
                         reminderAndSecurityCard
 
                         Button {
@@ -537,7 +540,7 @@ struct SettingsAndPlanTabView: View {
             HStack {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(.green)
-                Text("セキュリティ保護（iOS Keychain暗号保存）")
+                Text("セキュリティ保護（AES-GCM暗号化＋Keychain）")
                     .font(.subheadline.bold())
             }
 
@@ -557,6 +560,110 @@ struct SettingsAndPlanTabView: View {
                     store.updateSettings(draft, newApiKey: nil, clearKey: true)
                 }
                 .font(.caption.bold())
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
+    private var familyLinkCard: some View {
+        let gradedDays = store.weeklyPrints.filter { $0.status == "採点済み" }.count
+        let shareSummary = "【丸つけ先生 学習レポート】\(store.settings.studentName)（\(store.settings.grade.rawValue)）／今週の達成 \(gradedDays)/7日／未復習 \(store.wrongBank.filter { !$0.resolved }.count)問"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("保護者との安全連携", systemImage: "figure.2.and.child.holdinghands")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Color.redPen)
+                Spacer()
+                ShareLink(item: shareSummary) {
+                    Label("LINE等へ共有", systemImage: "square.and.arrow.up")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Color.redPen)
+                }
+            }
+
+            if let cheer = store.currentUser.guardianCheerMessage, !cheer.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.fill")
+                        .foregroundStyle(Color.redPen)
+                    Text("保護者からの応援：\(cheer)")
+                        .font(.caption.bold())
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    _ = store.issueFamilyCode()
+                } label: {
+                    Label("生徒用コードを発行", systemImage: "key.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+
+                if let code = store.currentUser.familyLinkCode {
+                    Text(code)
+                        .font(.subheadline.weight(.black).monospaced())
+                        .foregroundStyle(Color.redPen)
+                }
+            }
+
+            Divider()
+
+            if let summary = store.linkedStudentSummary() {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("連携中：\(summary.name)（\(summary.grade)）")
+                            .font(.caption.bold())
+                        Spacer()
+                        Button("解除") { store.unlinkFamily() }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Text("達成 \(summary.gradedDays)/7日")
+                        Text("正答率 \(summary.accuracy)%")
+                        Text("未復習 \(summary.unresolved)問")
+                    }
+                    .font(.caption.bold())
+                    .foregroundStyle(Color.redPen)
+
+                    HStack(spacing: 8) {
+                        TextField("応援メッセージを送る...", text: $cheerInput)
+                            .textFieldStyle(.roundedBorder)
+                        Button("送信") {
+                            store.sendGuardianCheer(cheerInput)
+                            cheerInput = ""
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.redPen, in: Capsule())
+                        .foregroundStyle(.white)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    TextField("保護者用：連携コードを入力", text: $familyCodeInput)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.characters)
+                    Button("連携") {
+                        if store.linkWithFamilyCode(familyCodeInput) {
+                            familyCodeInput = ""
+                        }
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.redPen, in: Capsule())
+                    .foregroundStyle(.white)
+                }
             }
         }
         .padding(14)

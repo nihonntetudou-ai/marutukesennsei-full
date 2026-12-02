@@ -20,10 +20,27 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
+const ENC_DB_PATH = path.join(DATA_DIR, 'db.enc.json');
+const KEY_PATH = path.join(DATA_DIR, '.secret.key');
 
 if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 }
+
+function getEncryptionKey() {
+  if (process.env.DATA_ENCRYPTION_KEY) {
+    return crypto.createHash('sha256').update(process.env.DATA_ENCRYPTION_KEY).digest();
+  }
+  if (fs.existsSync(KEY_PATH)) {
+    const hex = fs.readFileSync(KEY_PATH, 'utf-8').trim();
+    if (hex.length === 64) return Buffer.from(hex, 'hex');
+  }
+  const generated = crypto.randomBytes(32);
+  fs.writeFileSync(KEY_PATH, generated.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
+  return generated;
+}
+
+const ENC_KEY = getEncryptionKey();
 
 const DEFAULT_SETTINGS = {
   studentName: '学習者',
@@ -87,13 +104,35 @@ function sanitizeUser(u) {
 }
 
 function loadStore() {
+  if (fs.existsSync(ENC_DB_PATH)) {
+    try {
+      const payload = JSON.parse(fs.readFileSync(ENC_DB_PATH, 'utf-8'));
+      const iv = Buffer.from(payload.iv, 'base64');
+      const tag = Buffer.from(payload.tag, 'base64');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', ENC_KEY, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([
+        decipher.update(Buffer.from(payload.data, 'base64')),
+        decipher.final(),
+      ]).toString('utf-8');
+      const parsed = JSON.parse(decrypted);
+      if (parsed.users && parsed.workspaces) {
+        return parsed;
+      }
+    } catch (e) {
+      console.error('Failed to decrypt db.enc.json, checking fallback:', e.message);
+    }
+  }
+
   if (fs.existsSync(DB_PATH)) {
     try {
       const raw = fs.readFileSync(DB_PATH, 'utf-8');
       const parsed = JSON.parse(raw);
 
-      // 既にマルチアカウント形式の場合
+      // 既にマルチアカウント形式の場合 → 暗号化ストレージへ自動移行して平文を削除
       if (parsed.users && parsed.workspaces) {
+        saveStore(parsed);
+        try { fs.unlinkSync(DB_PATH); } catch {}
         return parsed;
       }
 
@@ -121,6 +160,7 @@ function loadStore() {
         },
       };
       saveStore(migrated);
+      try { fs.unlinkSync(DB_PATH); } catch {}
       return migrated;
     } catch (e) {
       console.error('Failed to parse db.json, reinitializing:', e);
@@ -148,7 +188,19 @@ function loadStore() {
 }
 
 function saveStore(store) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(store, null, 2), 'utf-8');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ENC_KEY, iv);
+  const plain = Buffer.from(JSON.stringify(store), 'utf-8');
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const payload = {
+    v: 1,
+    alg: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+  fs.writeFileSync(ENC_DB_PATH, JSON.stringify(payload), { encoding: 'utf-8', mode: 0o600 });
 }
 
 function resolveUser(req, store) {
@@ -230,6 +282,11 @@ function isProActive(req, user) {
   return true;
 }
 
+const EXTRA_ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const ALLOWED_ORIGIN_RE =
   /^(https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?|(capacitor|ionic):\/\/localhost)$/i;
 
@@ -241,12 +298,16 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
   res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com"
+  );
   next();
 });
 app.use(
   cors({
     origin(origin, cb) {
-      if (!origin || ALLOWED_ORIGIN_RE.test(origin)) {
+      if (!origin || ALLOWED_ORIGIN_RE.test(origin) || EXTRA_ALLOWED_ORIGINS.includes(origin)) {
         cb(null, true);
       } else {
         cb(new Error('Not allowed by CORS'));
@@ -465,10 +526,24 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   print.redPenAnnotations = grading.redPenAnnotations || [];
   print.gradingResults = grading.results;
 
+  const wrongTips = [];
   for (const r of grading.results) {
     if (r.mark === '△' || r.mark === '×') {
-      const prob = print.problems.find((p) => p.id === r.problemId);
-      if (!prob) continue;
+      const prob =
+        print.problems.find((p) => p.id === r.problemId) || {
+          id: r.problemId,
+          subject: '算数・数学',
+          grade: print.grade,
+          difficulty: print.difficulty,
+          unit: '画像直接採点',
+          akitaTag: '写真読み取り採点',
+          question: r.detectedQuestion || '画像から読み取った問題',
+          hint: r.redPenTip || '',
+          answer: r.studentAnswerRead || '',
+          explanation: r.reason || '',
+          estimatedMinutes: 5,
+        };
+      wrongTips.push(`【${prob.unit}】${r.redPenTip || r.reason}`);
       const existing = db.wrongBank.find(
         (w) => w.originalPrintId === print.id && w.problem.id === prob.id
       );
@@ -500,8 +575,45 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     }
   }
 
+  // 採点結果を「勉強法・学校ノート」にも自動保存して振り返り・アドバイスに連動
+  const noteId = `grade-note-${print.id}`;
+  const noteTitle = wrongTips.length > 0
+    ? `【赤ペン振り返り】${print.title}`
+    : `【赤ペン満点達成】${print.title}`;
+  const noteMemo = wrongTips.length > 0
+    ? wrongTips.slice(0, 4).join(' ／ ')
+    : (print.marginComment || '全問しっかり正解できました！');
+  const existingNoteIdx = db.schoolNotes.findIndex((n) => n.id === noteId);
+  const autoNote = {
+    id: noteId,
+    createdAt: new Date().toISOString(),
+    subject: print.problems[0]?.subject || '算数・数学',
+    title: noteTitle,
+    memo: noteMemo,
+    extractedTopics: [print.grade, '赤ペン採点振り返り', ...wrongTips.slice(0, 2)],
+    aiSummary: wrongTips.length > 0
+      ? `今回の赤ペン採点で ${wrongTips.length} 問の復習ポイントが見つかりました。まちがい集と勉強法AIに反映済みです！`
+      : '素晴らしい正答率です！この調子で次のプリントも進めましょう。',
+  };
+  if (existingNoteIdx >= 0) {
+    db.schoolNotes[existingNoteIdx] = autoNote;
+  } else {
+    db.schoolNotes.unshift(autoNote);
+  }
+  db.lastAdvice = await generatePersonalizedAdvice({
+    settings: db.settings,
+    wrongBank: db.wrongBank,
+    schoolNotes: db.schoolNotes,
+  });
+
   saveStore(store);
-  res.json({ print, wrongBank: db.wrongBank, source: grading.source });
+  res.json({
+    print,
+    wrongBank: db.wrongBank,
+    schoolNotes: db.schoolNotes,
+    lastAdvice: db.lastAdvice,
+    source: grading.source,
+  });
 });
 
 app.patch('/api/prints/:id/grade-item', (req, res) => {
@@ -650,6 +762,103 @@ app.get('/api/monthly-report', async (req, res) => {
   const targetMonth = typeof req.query.month === 'string' ? req.query.month : undefined;
   const report = await buildMonthlyReport({ db, targetMonth });
   res.json({ monthly_report: report });
+});
+
+// ================= 保護者連携 API（暗号乱数ペアリングコード方式） =================
+
+app.post('/api/family/code', (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  const code = crypto
+    .randomBytes(4)
+    .toString('hex')
+    .toUpperCase()
+    .replace(/(.{4})(.{4})/, 'MR-$1-$2');
+  user.familyLinkCode = code;
+  user.familyLinkCodeExpiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  saveStore(store);
+  res.json({ code, expiresAt: user.familyLinkCodeExpiresAt });
+});
+
+app.post('/api/family/link', authRateLimit, (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!code) return res.status(400).json({ error: '連携コードを入力してください' });
+
+  const student = store.users.find(
+    (u) =>
+      u.familyLinkCode === code &&
+      (!u.familyLinkCodeExpiresAt || Date.now() < u.familyLinkCodeExpiresAt)
+  );
+  if (!student) {
+    return res.status(404).json({ error: '連携コードが見つからないか期限切れです' });
+  }
+  if (student.id === user.id) {
+    return res.status(400).json({ error: '自分自身のアカウントとは連携できません' });
+  }
+  user.linkedStudentId = student.id;
+  saveStore(store);
+  res.json({ linkedStudentName: student.displayName, linkedStudentId: student.id });
+});
+
+app.post('/api/family/unlink', (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  delete user.linkedStudentId;
+  delete user.familyLinkCode;
+  delete user.familyLinkCodeExpiresAt;
+  saveStore(store);
+  res.json({ ok: true });
+});
+
+app.get('/api/family/summary', (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  if (!user.linkedStudentId) {
+    return res.json({ linked: false });
+  }
+  const student = store.users.find((u) => u.id === user.linkedStudentId);
+  const sDb = store.workspaces[user.linkedStudentId];
+  if (!student || !sDb) {
+    return res.json({ linked: false });
+  }
+
+  const gradedPrints = (sDb.weeklyPrints || []).filter((p) => p.status === '採点済み');
+  const allRes = gradedPrints.flatMap((p) => p.gradingResults || []);
+  const okCount = allRes.filter((r) => r.mark === '○').length;
+  const accuracy = allRes.length > 0 ? Math.round((okCount / allRes.length) * 100) : 0;
+  const unresolvedWrong = (sDb.wrongBank || []).filter((w) => !w.resolved);
+
+  res.json({
+    linked: true,
+    studentName: sDb.settings?.studentName || student.displayName,
+    grade: sDb.settings?.grade || '小5',
+    gradedDays: gradedPrints.length,
+    totalAnswered: allRes.length,
+    accuracy,
+    unresolvedCount: unresolvedWrong.length,
+    weakUnits: [...new Set(unresolvedWrong.map((w) => w.problem.unit))].slice(0, 3),
+    recentNotes: (sDb.schoolNotes || []).slice(0, 4).map((n) => ({
+      id: n.id,
+      title: n.title,
+      memo: n.memo,
+      createdAt: n.createdAt,
+    })),
+    cheerMessage: sDb.guardianCheerMessage || '',
+  });
+});
+
+app.post('/api/family/cheer', (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  if (!user.linkedStudentId || !store.workspaces[user.linkedStudentId]) {
+    return res.status(400).json({ error: '連携中の生徒がいません' });
+  }
+  const message = String(req.body?.message || '').trim().slice(0, 120);
+  store.workspaces[user.linkedStudentId].guardianCheerMessage = message;
+  saveStore(store);
+  res.json({ ok: true, message });
 });
 
 const distDir = path.join(ROOT_DIR, 'dist');

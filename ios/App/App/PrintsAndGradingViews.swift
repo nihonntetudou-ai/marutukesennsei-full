@@ -204,7 +204,7 @@ struct PrintsTabView: View {
 
     private var daySelectorBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 ForEach(store.weeklyPrints) { pr in
                     let isSelected = pr.dayIndex == selectedDayIndex
                     Button {
@@ -212,36 +212,39 @@ struct PrintsTabView: View {
                             selectedDayIndex = pr.dayIndex
                         }
                     } label: {
-                        VStack(spacing: 3) {
-                            HStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
                                 Text("Day \(pr.dayIndex)")
-                                    .font(.subheadline.bold())
+                                    .font(.subheadline.weight(.heavy))
                                 if pr.status == "採点済み" {
                                     Image(systemName: "checkmark.seal.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.redPen)
+                                        .font(.caption)
+                                        .foregroundStyle(isSelected ? Color.white : Color.redPen)
                                 }
                             }
                             Text("\(pr.problems.count)問・\(pr.status)")
-                                .font(.caption2)
-                                .opacity(0.85)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
                         }
+                        .frame(minWidth: 96, alignment: .leading)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 10)
                         .background(
-                            isSelected ? Color.redPen : Color.white.opacity(0.75),
+                            isSelected ? Color.redPen : Color.white,
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .foregroundStyle(isSelected ? Color.white : Color.black)
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(isSelected ? Color.redPen : Color.gray.opacity(0.2), lineWidth: 1)
+                                .stroke(isSelected ? Color.redPen : Color.black.opacity(0.12), lineWidth: 1.2)
                         )
+                        .shadow(color: .black.opacity(isSelected ? 0.14 : 0.04), radius: 4, y: 2)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 2)
+            .padding(.vertical, 2)
         }
     }
 

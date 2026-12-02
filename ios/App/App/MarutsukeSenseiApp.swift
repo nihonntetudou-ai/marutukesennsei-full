@@ -45,6 +45,7 @@ struct MarutsukeSenseiApp: App {
                         .zIndex(100)
                 }
             }
+            .preferredColorScheme(.light)
             .animation(.spring(response: 0.35, dampingFraction: 0.8), value: store.toastMessage)
         }
     }

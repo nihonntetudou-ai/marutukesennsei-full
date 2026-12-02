@@ -117,22 +117,33 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
         </div>
 
         {/* 日別タブ */}
-        <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-100">
+        <div className="flex items-center gap-2 overflow-x-auto pt-3 pb-1 border-t border-stone-100">
           {prints.map((p) => {
             const active = !printAllMode && p.dayIndex === selectedDayIndex;
             return (
               <button
                 key={p.id}
                 onClick={() => { setPrintAllMode(false); setSelectedDayIndex(p.dayIndex); }}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition cursor-pointer ${
+                className={`shrink-0 flex flex-col items-start gap-1 px-3.5 py-2.5 rounded-xl text-left border transition cursor-pointer min-w-[106px] ${
                   active
-                    ? 'bg-rose-50 border-rose-400 text-rose-800 shadow-xs'
-                    : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
+                    ? 'bg-[#E63946] border-[#E63946] text-white shadow-sm'
+                    : 'bg-white border-stone-200 text-stone-800 hover:bg-stone-50'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Day {p.dayIndex}</span>
-                <span className={`text-[11px] px-1.5 py-0.5 rounded-md border ${statusBadge(p.status)}`}>
+                <div className="flex items-center justify-between w-full gap-2 text-xs font-extrabold">
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5" />
+                    Day {p.dayIndex}
+                  </span>
+                  <span className="opacity-85">{p.problems.length}問</span>
+                </div>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : statusBadge(p.status)
+                  }`}
+                >
                   {p.status}
                 </span>
               </button>

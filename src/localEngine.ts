@@ -515,10 +515,23 @@ export const localFallbackApi = {
         type: r.mark === '△' ? 'underline' : 'circle',
       }));
 
+    const wrongTips: string[] = [];
     for (const r of results) {
       if (r.mark !== '○') {
-        const prob = pr.problems.find((q) => q.id === r.problemId);
-        if (!prob) continue;
+        const prob = pr.problems.find((q) => q.id === r.problemId) || {
+          id: r.problemId,
+          subject: '算数・数学' as const,
+          grade: pr.grade,
+          difficulty: pr.difficulty,
+          unit: '画像直接採点',
+          akitaTag: '写真読み取り採点',
+          question: r.detectedQuestion || '画像から読み取った問題',
+          hint: r.redPenTip || '',
+          answer: r.studentAnswerRead,
+          explanation: r.reason,
+          estimatedMinutes: 5,
+        };
+        wrongTips.push(`【${prob.unit}】${r.redPenTip || r.reason}`);
         ws.wrongBank.unshift({
           id: `wrong-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           problem: prob,
@@ -536,8 +549,34 @@ export const localFallbackApi = {
       }
     }
 
+    const noteId = `grade-note-${pr.id}`;
+    const autoNote = {
+      id: noteId,
+      createdAt: new Date().toISOString(),
+      subject: pr.problems[0]?.subject || ('算数・数学' as const),
+      title: wrongTips.length > 0 ? `【赤ペン振り返り】${pr.title}` : `【赤ペン満点達成】${pr.title}`,
+      memo: wrongTips.length > 0 ? wrongTips.slice(0, 4).join(' ／ ') : pr.marginComment || '全問正解！',
+      extractedTopics: [pr.grade, '赤ペン採点振り返り'],
+      aiSummary:
+        wrongTips.length > 0
+          ? `今回の採点で ${wrongTips.length} 問の復習ポイントを「まちがい集」とノートに自動保存しました。`
+          : '素晴らしい正答率です！この調子で進めましょう。',
+    };
+    const exNote = ws.schoolNotes.findIndex((n) => n.id === noteId);
+    if (exNote >= 0) {
+      ws.schoolNotes[exNote] = autoNote;
+    } else {
+      ws.schoolNotes.unshift(autoNote);
+    }
+
     saveLocalStore(store);
-    return { print: pr, wrongBank: ws.wrongBank, source: 'local' };
+    return {
+      print: pr,
+      wrongBank: ws.wrongBank,
+      schoolNotes: ws.schoolNotes,
+      lastAdvice: ws.lastAdvice,
+      source: 'local',
+    };
   },
 
   overrideMark(printId: string, problemId: string, mark: MarkStatus) {
