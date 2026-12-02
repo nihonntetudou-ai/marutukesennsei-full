@@ -130,7 +130,10 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
       .join('\n');
 
     const prompt = `あなたは「丸つけ先生」という学習アプリのAI講師です。
-秋田県の公立高校入試および秋田県統一模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の学習プリントを作成してください。
+秋田県の公立高校入試および秋田県統一模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の完全オリジナル学習プリントを作成してください。
+【最重要ルール】
+- 7日間のすべての問題を通じて、同じ問題文・同じ計算・同じ語句の重複は絶対に禁止です。
+- 1問ごとに異なる数値・異なる題材・異なる切り口で考えて作成してください。
 
 【生徒設定】
 - 学年: ${settings.grade}
@@ -218,24 +221,132 @@ ${wrongSummary || '特になし'}
     });
 
     if (prints.length > 0) {
-      return { source: 'gemini', prints };
+      // 第2段階：AIによる検品・重複チェック・再検算（問題が同じ・計算誤りがあればAIが自動で差し替え）
+      const verifiedPrints = await verifyAndDeduplicatePrintsWithAI({
+        prints,
+        settings,
+        activeSubjects,
+        apiKey,
+      });
+      return { source: 'gemini-verified', prints: verifiedPrints };
     }
   } catch (err) {
     console.warn('Gemini weekly generation fallback:', err.message);
   }
 
   return {
-    source: 'builtin',
-    prints: buildWeeklyProblems({
-      grade: settings.grade,
-      difficulty: settings.difficulty,
-      subjects: settings.subjects,
-      dailyProblemCount: settings.dailyProblemCount,
-      includeElementaryEnglish: settings.includeElementaryEnglish,
-      schoolNotes,
-      wrongBank,
-    }),
+    source: 'builtin-verified',
+    prints: enforceUniqueAcrossWeek(
+      buildWeeklyProblems({
+        grade: settings.grade,
+        difficulty: settings.difficulty,
+        subjects: settings.subjects,
+        dailyProblemCount: settings.dailyProblemCount,
+        includeElementaryEnglish: settings.includeElementaryEnglish,
+        schoolNotes,
+        wrongBank,
+      }),
+      settings
+    ),
   };
+}
+
+function normalizeQuestionKey(q) {
+  return String(q || '')
+    .replace(/[\s\u3000、。,.!?！？「」『』()（）]/g, '')
+    .toLowerCase();
+}
+
+function enforceUniqueAcrossWeek(prints, settings) {
+  const seen = new Set();
+  const subjects = settings.subjects?.length ? settings.subjects : ['算数・数学', '国語', '英語', '理科', '社会'];
+  return prints.map((day) => {
+    const nextProblems = [];
+    for (let i = 0; i < day.problems.length; i++) {
+      let prob = day.problems[i];
+      let key = normalizeQuestionKey(prob.question);
+      if (seen.has(key) || !key) {
+        // 重複を検出したら即座に別問題へ自動差し替え
+        let replaced = null;
+        for (let tries = 0; tries < 8; tries++) {
+          const candidates = generateProblemsFromTemplates({
+            grade: settings.grade,
+            difficulty: settings.difficulty,
+            subjects: [prob.subject || subjects[i % subjects.length]],
+            count: 3,
+          });
+          const fresh = candidates.find((c) => !seen.has(normalizeQuestionKey(c.question)));
+          if (fresh) {
+            replaced = { ...fresh, id: `${day.id}-q${i + 1}-u${tries}` };
+            break;
+          }
+        }
+        if (replaced) {
+          prob = replaced;
+          key = normalizeQuestionKey(prob.question);
+        }
+      }
+      seen.add(key);
+      nextProblems.push(prob);
+    }
+    return { ...day, problems: nextProblems };
+  });
+}
+
+async function verifyAndDeduplicatePrintsWithAI({ prints, settings, activeSubjects, apiKey }) {
+  try {
+    const compact = prints.map((d) => ({
+      dayIndex: d.dayIndex,
+      problems: d.problems.map((p) => ({
+        id: p.id,
+        subject: p.subject,
+        unit: p.unit,
+        question: p.question,
+        answer: p.answer,
+      })),
+    }));
+
+    const reviewPrompt = `あなたは厳格な「問題検品AI（チェッカー）」です。
+以下の1週間分の問題リストを確認し、
+1. 同じ問題・酷似した重複問題がないか
+2. 計算ミスや模範解答の誤りがないか
+3. 学年（${settings.grade}・${settings.difficulty}）に合っているか
+を全問検査してください。
+
+問題がある・重複している問題だけを選び、完全に新しい別問題（重複ゼロ・検算済み）に書き換えたJSON配列で返してください。全問問題なければ空配列 [] を返してください。
+
+【検査対象】
+${JSON.stringify(compact)}
+
+出力JSON形式:
+[{"id":"差し替える問題のid","subject":"教科","unit":"単元","akitaTag":"入試タグ","question":"新しい問題文","hint":"ヒント","answer":"検算済みの正解","explanation":"解説"}]`;
+
+    const fixes = await callGemini(apiKey, [{ text: reviewPrompt }], true, true);
+    if (Array.isArray(fixes) && fixes.length > 0) {
+      const fixMap = new Map(fixes.map((f) => [f.id, f]));
+      const patched = prints.map((d) => ({
+        ...d,
+        problems: d.problems.map((p) => {
+          const f = fixMap.get(p.id);
+          if (!f || !f.question || !f.answer) return p;
+          return {
+            ...p,
+            subject: activeSubjects.includes(f.subject) ? f.subject : p.subject,
+            unit: f.unit || p.unit,
+            akitaTag: f.akitaTag || p.akitaTag,
+            question: f.question,
+            hint: f.hint || p.hint,
+            answer: f.answer,
+            explanation: f.explanation || p.explanation,
+          };
+        }),
+      }));
+      return enforceUniqueAcrossWeek(patched, settings);
+    }
+  } catch (err) {
+    console.warn('AI verification pass fallback:', err.message);
+  }
+  return enforceUniqueAcrossWeek(prints, settings);
 }
 
 export async function gradeUploadedPrint({ print, imageDataUrl, settings, simulatedQuality }) {

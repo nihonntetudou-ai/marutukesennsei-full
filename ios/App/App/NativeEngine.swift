@@ -520,14 +520,230 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - 1,000問生成エンジン & 週間プリント
+    // MARK: - 1,000問生成エンジン & 2段階AI作問・AI検品パイプライン
 
     func regenerateWeeklyPrints() {
         var eff = settings
         eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
         weeklyPrints = Self.generateWeek(settings: eff, notes: schoolNotes, wrong: wrongBank)
         save()
-        showToast("新しい1週間分のプリントを作成しました！")
+        showToast("重複チェック済みの新しい1週間プリントを作成しました！")
+    }
+
+    func regenerateWeeklyPrintsWithAI() async {
+        var eff = settings
+        eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
+        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
+
+        if !apiKey.isEmpty && eff.dailyProblemCount <= 20 {
+            if let aiDays = try? await callGeminiCreateAndVerifyWeek(settings: eff, apiKey: apiKey),
+               !aiDays.isEmpty
+            {
+                weeklyPrints = Self.enforceUniqueWeek(days: aiDays, settings: eff)
+                save()
+                showToast("AIが作問＆重複・正誤確認した1週間プリントを作成しました！")
+                return
+            }
+        }
+        weeklyPrints = Self.enforceUniqueWeek(
+            days: Self.generateWeek(settings: eff, notes: schoolNotes, wrong: wrongBank),
+            settings: eff
+        )
+        save()
+        showToast("重複チェック済みの新しい1週間プリントを作成しました！")
+    }
+
+    private struct AIWeekDayDTO: Decodable {
+        struct ProbDTO: Decodable {
+            let subject: String?
+            let unit: String?
+            let akitaTag: String?
+            let question: String?
+            let hint: String?
+            let answer: String?
+            let explanation: String?
+            let estimatedMinutes: Int?
+        }
+        let dayIndex: Int?
+        let problems: [ProbDTO]?
+    }
+
+    private struct AIFixDTO: Decodable {
+        let id: String
+        let subject: String?
+        let unit: String?
+        let akitaTag: String?
+        let question: String?
+        let hint: String?
+        let answer: String?
+        let explanation: String?
+    }
+
+    private func callGeminiJSON(prompt: String, apiKey: String) async throws -> Data {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)")!
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": [
+                "responseMimeType": "application/json",
+                "temperature": 0.6,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 18
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? "[]"
+        return Data(text.utf8)
+    }
+
+    private func callGeminiCreateAndVerifyWeek(settings: StudySettings, apiKey: String) async throws -> [DailyPrint] {
+        let activeSubjs = settings.subjects.isEmpty ? Subject.allCases : settings.subjects
+        let subjStr = activeSubjs.map(\.rawValue).joined(separator: "、")
+
+        // 第1段階：AIによるオリジナル問題作成
+        let createPrompt = """
+        あなたは「丸つけ先生」のAI問題作成講師です。
+        学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
+        7日分の完全オリジナル問題を作成してください。
+        【厳守】7日間の全問題で同じ問題・酷似した重複は絶対禁止です。1問ごとに異なる数値・題材で作ってください。
+        JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"秋田県入試タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
+        """
+        let rawCreate = try await callGeminiJSON(prompt: createPrompt, apiKey: apiKey)
+        let decodedDays = try JSONDecoder().decode([AIWeekDayDTO].self, from: rawCreate)
+
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        var builtDays: [DailyPrint] = []
+        for idx in 0..<7 {
+            let d = idx + 1
+            let dt = Calendar.current.date(byAdding: .day, value: idx, to: Date()) ?? Date()
+            let dStr = fmt.string(from: dt)
+            let dto = idx < decodedDays.count ? decodedDays[idx] : nil
+            var probs: [ProblemItem] = (dto?.problems ?? []).enumerated().compactMap { qIdx, p in
+                guard let q = p.question, !q.isEmpty, let a = p.answer, !a.isEmpty else { return nil }
+                let subj = Subject(rawValue: p.subject ?? "") ?? activeSubjs[qIdx % activeSubjs.count]
+                return ProblemItem(
+                    id: "ai-d\(d)-q\(qIdx + 1)-\(UUID().uuidString.prefix(5))",
+                    subject: subj,
+                    grade: settings.grade,
+                    difficulty: settings.difficulty,
+                    unit: p.unit ?? "総合演習",
+                    akitaTag: p.akitaTag ?? "秋田県入試基礎",
+                    question: q,
+                    hint: p.hint ?? "",
+                    answer: a,
+                    explanation: p.explanation ?? "",
+                    estimatedMinutes: p.estimatedMinutes ?? 6
+                )
+            }
+            if probs.count < settings.dailyProblemCount {
+                probs.append(contentsOf: Self.generateProblems(
+                    grade: settings.grade,
+                    difficulty: settings.difficulty,
+                    subjects: activeSubjs,
+                    count: settings.dailyProblemCount - probs.count
+                ))
+            }
+            builtDays.append(DailyPrint(
+                id: "day-\(d)-\(dStr)",
+                dayIndex: d,
+                dateStr: dStr,
+                title: "Day \(d)（\(dStr)）\(settings.grade.rawValue)・\(settings.difficulty.rawValue)",
+                grade: settings.grade,
+                difficulty: settings.difficulty,
+                problems: Array(probs.prefix(settings.dailyProblemCount)),
+                status: "未印刷"
+            ))
+        }
+
+        // 第2段階：検品AIによる重複チェック・検算・自動差し替え
+        let summaryLines = builtDays.flatMap { day in
+            day.problems.map { p in "id:\(p.id) [\(p.subject.rawValue)] Q:\(p.question) A:\(p.answer)" }
+        }.joined(separator: "\n")
+
+        let verifyPrompt = """
+        あなたは厳格な「問題検品AI」です。下の問題リストを全問確認し、
+        1) 重複・酷似した問題
+        2) 計算ミスや誤った解答
+        3) 学年(\(settings.grade.rawValue))に不適切な問題
+        があれば、その問題のidだけ新しい完全オリジナル問題（検算済み・重複なし）に書き換えたJSON配列で返してください。全問問題なければ [] を返してください。
+        \(summaryLines)
+        出力JSON形式: [{"id":"問題id","subject":"教科","unit":"単元","akitaTag":"タグ","question":"新しい問題文","hint":"ヒント","answer":"検算済み正解","explanation":"解説"}]
+        """
+        if let rawFixes = try? await callGeminiJSON(prompt: verifyPrompt, apiKey: apiKey),
+           let fixes = try? JSONDecoder().decode([AIFixDTO].self, from: rawFixes),
+           !fixes.isEmpty
+        {
+            let fixMap = Dictionary(uniqueKeysWithValues: fixes.map { ($0.id, $0) })
+            builtDays = builtDays.map { day in
+                var copy = day
+                copy.problems = day.problems.map { p in
+                    guard let f = fixMap[p.id], let nq = f.question, !nq.isEmpty, let na = f.answer, !na.isEmpty else {
+                        return p
+                    }
+                    var updated = p
+                    updated.subject = Subject(rawValue: f.subject ?? "") ?? p.subject
+                    updated.unit = f.unit ?? p.unit
+                    updated.akitaTag = f.akitaTag ?? p.akitaTag
+                    updated.question = nq
+                    updated.hint = f.hint ?? p.hint
+                    updated.answer = na
+                    updated.explanation = f.explanation ?? p.explanation
+                    return updated
+                }
+                return copy
+            }
+        }
+        return builtDays
+    }
+
+    static func enforceUniqueWeek(days: [DailyPrint], settings: StudySettings) -> [DailyPrint] {
+        var seen = Set<String>()
+        let subjs = settings.subjects.isEmpty ? Subject.allCases : settings.subjects
+        return days.map { day in
+            var copy = day
+            var uniqueProbs: [ProblemItem] = []
+            for (idx, prob) in day.problems.enumerated() {
+                var chosen = prob
+                let key = chosen.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: "")
+                if seen.contains(key) {
+                    let candidates = generateProblems(grade: settings.grade, difficulty: settings.difficulty, subjects: [prob.subject], count: 8)
+                    if let fresh = candidates.first(where: {
+                        !seen.contains($0.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: ""))
+                    }) {
+                        chosen = fresh
+                    } else {
+                        let a = Int.random(in: 13...89)
+                        let b = Int.random(in: 3...17)
+                        let c = Int.random(in: 10...50)
+                        chosen = ProblemItem(
+                            id: "uniq-\(day.dayIndex)-\(idx)-\(UUID().uuidString.prefix(5))",
+                            subject: subjs[idx % subjs.count],
+                            grade: settings.grade,
+                            difficulty: settings.difficulty,
+                            unit: "計算総合演習",
+                            akitaTag: "秋田県入試・計算基盤",
+                            question: "次の計算をしなさい。\n\(a) × \(b) − \(c)",
+                            hint: "かけ算を先に計算しよう。",
+                            answer: "\(a * b - c)",
+                            explanation: "\(a) × \(b) = \(a * b) から \(c) を引くと \(a * b - c) です。",
+                            estimatedMinutes: 5
+                        )
+                    }
+                }
+                seen.insert(chosen.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: ""))
+                uniqueProbs.append(chosen)
+            }
+            copy.problems = uniqueProbs
+            return copy
+        }
     }
 
     static func generateWeek(settings: StudySettings, notes: [SchoolNote], wrong: [WrongProblemRecord]) -> [DailyPrint] {
@@ -596,22 +812,82 @@ final class AppStore: ObservableObject {
                 status: "未印刷"
             ))
         }
-        return days
+        return enforceUniqueWeek(days: days, settings: settings)
     }
 
     static func generateProblems(grade: GradeLevel, difficulty: Difficulty, subjects: [Subject], count: Int) -> [ProblemItem] {
         var out: [ProblemItem] = []
+        var usedQuestions = Set<String>()
         let clamped = min(1000, max(1, count))
 
-        for i in 0..<clamped {
-            let subj = subjects[i % subjects.count]
+        let kanjiSet = [
+            ("セイセキが伸びる", "成績", "糸へんに注意"),
+            ("イケンをまとめる", "意見", "自分の考え"),
+            ("コンキョを示す", "根拠", "理由のよりどころ"),
+            ("カンサツ記録を書く", "観察", "よく見ること"),
+            ("キョウリョクして学ぶ", "協力", "力を合わせる"),
+            ("ソンチョウする姿勢", "尊重", "大切にすること"),
+            ("キョウツウ点を探す", "共通", "どちらも同じ"),
+            ("カダイを解決する", "課題", "取り組むべき問題"),
+            ("セキニンを果たす", "責任", "引き受けた務め"),
+            ("カンキョウを守る", "環境", "まわりの自然"),
+            ("ショウライの目標", "将来", "これからの未来"),
+            ("シュウカンを続ける", "習慣", "毎日のくり返し"),
+            ("キソを固める", "基礎", "土台になる部分"),
+            ("ヒョウゲンを工夫する", "表現", "言葉で伝えること"),
+            ("ケンキュウの成果", "研究", "深く調べること"),
+        ].shuffled()
+
+        let elemScienceSet = [
+            ("ふりこのきまり", "ふりこが1往復する時間を短くするには、何を変えればよいですか。", "ふりこの長さを短くする。", "長さだけで決まるよ。"),
+            ("水溶液の性質", "青色リトマス紙が赤色に変化する水溶液は何性ですか。", "酸性", "「酸＝赤」と覚えよう。"),
+            ("植物のつくり", "葉にデンプンができているか調べる薬品は何ですか。", "ヨウ素液", "青紫色になるよ。"),
+            ("てこのはたらき", "てこが水平につり合うとき、支点からの距離と何の積が等しくなりますか。", "おもりの重さ", "距離×重さだよ。"),
+            ("電流と電磁石", "電磁石のはたらきを強くする方法を1つ書きなさい。", "電流を大きくする（または巻き数を増やす）。", "乾電池やコイルを考えよう。"),
+            ("ものの燃え方", "ものが燃えるときに必要な、空気中に約21%ある気体は何ですか。", "酸素", "線香が激しく燃える気体だよ。"),
+            ("天気の変化", "日本の天気は、だいたいどの方角からどの方角へ変わっていきますか。", "西から東", "偏西風の影響だよ。"),
+            ("人の体のつくり", "吸い込んだ空気から酸素を体に取り入れる器官は何ですか。", "肺", "呼吸の器官だよ。"),
+        ].shuffled()
+
+        let socialSet = [
+            ("秋田県など東北地方で米づくりがさかんな理由を「水」と「地形」を使って説明しなさい。", "雪どけ水など豊かな水に恵まれ、広い平野があるから。", "自然環境と農業のつながりを考えよう。"),
+            ("日本国憲法の三大原則をすべて漢字で書きなさい。", "国民主権、基本的人権の尊重、平和主義", "3つとも漢字ミスに注意。"),
+            ("商品の「需要」が増え「供給」が減ったとき、価格はどう変化しますか。", "価格は上がる。", "買いたい人と品物の数のバランスを考えよう。"),
+            ("秋田県にある日本で最も深い湖の名前を漢字で書きなさい。", "田沢湖", "水深423.4mの湖だよ。"),
+            ("東北地方を南北に走る日本で最も長い山脈の名前を書きなさい。", "奥羽山脈", "秋田県と岩手県の境にあるよ。"),
+            ("1192年ごろに鎌倉幕府を開いた人物の名前を漢字で書きなさい。", "源頼朝", "武士による最初の政権だよ。"),
+            ("秋田県と青森県の県境に広がる世界自然遺産の名前を書きなさい。", "白神山地", "ブナの原生林で有名だよ。"),
+            ("日本の国会は衆議院と何院の二院制ですか。", "参議院", "国会議事堂で話し合う2つの院だよ。"),
+            ("江戸時代の鎖国中に長崎の出島で貿易を許されたヨーロッパの国はどこですか。", "オランダ", "ヨーロッパで唯一だよ。"),
+            ("国の権力を立法・行政・司法の3つに分ける仕組みを何といいますか。", "三権分立", "互いに監視する仕組みだよ。"),
+        ].shuffled()
+
+        let engNames = ["Ken", "Yuki", "My brother", "My sister", "Sora", "Hana"]
+        let engActs = [
+            ("plays soccer", "play soccer", "サッカーをします"),
+            ("studies English", "study English", "英語を勉強します"),
+            ("reads books", "read books", "本を読みます"),
+            ("plays the piano", "play the piano", "ピアノをひきます"),
+            ("listens to music", "listen to music", "音楽を聴きます"),
+            ("watches TV", "watch TV", "テレビを見ます"),
+        ]
+        let engTimes = [("every day", "毎日"), ("after school", "放課後に"), ("on Sundays", "日曜日に")]
+
+        var i = 0
+        var guardLoop = 0
+        while out.count < clamped && guardLoop < clamped * 12 {
+            guardLoop += 1
+            let subj = subjects[out.count % subjects.count]
+            var item: ProblemItem
+
             switch subj {
             case .math:
                 if grade.isElementary {
+                    let mode = i % 3
                     let a = Int.random(in: 14...95)
                     let b = Int.random(in: 4...19)
-                    if i % 2 == 0 {
-                        out.append(ProblemItem(
+                    if mode == 0 {
+                        item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                             unit: grade == .e4 ? "かけ算・わり算の筆算" : "小数・分数の計算",
                             akitaTag: "秋田県入試・大問1計算基盤",
@@ -620,28 +896,40 @@ final class AppStore: ObservableObject {
                             answer: "\(a * b)",
                             explanation: "くり上がりを小さくメモすると計算ミスが防げます。",
                             estimatedMinutes: 5
-                        ))
-                    } else {
-                        let price = Int.random(in: 6...25) * 100
-                        let pct = [10, 20, 25, 30].randomElement()!
+                        )
+                    } else if mode == 1 {
+                        let price = Int.random(in: 6...28) * 100
+                        let pct = [10, 20, 25, 30, 40].randomElement()!
                         let ans = price * (100 - pct) / 100
-                        out.append(ProblemItem(
+                        item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                             unit: "割合と百分率",
                             akitaTag: "秋田県模試・割合と資料基礎",
                             question: "定価\(price)円の品物が\(pct)%引きで売られています。代金はいくらですか。",
-                            hint: "定価 × \((100 - pct)) / 100 で求めよう。",
+                            hint: "定価 × \(100 - pct) / 100 で求めよう。",
                             answer: "\(ans)円",
                             explanation: "\(pct)%引きはもとの値段の\(100 - pct)%になります。",
                             estimatedMinutes: 7
-                        ))
+                        )
+                    } else {
+                        let c = Int.random(in: 15...80)
+                        item = ProblemItem(
+                            id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
+                            unit: "四則混合の計算",
+                            akitaTag: "秋田県入試・計算順序",
+                            question: "次の計算をしなさい。\n\(c) + \(a) × \(b)",
+                            hint: "かけ算を先に計算しよう。",
+                            answer: "\(c + a * b)",
+                            explanation: "\(a) × \(b) = \(a * b) を先に計算し、\(c) をたします。",
+                            estimatedMinutes: 5
+                        )
                     }
                 } else {
-                    let a = Int.random(in: 2...7)
-                    let x = Int.random(in: -7...9)
-                    let b = Int.random(in: 2...16)
+                    let a = Int.random(in: 2...8)
+                    let x = Int.random(in: -8...12)
+                    let b = Int.random(in: 2...18)
                     let rhs = a * x - b
-                    out.append(ProblemItem(
+                    item = ProblemItem(
                         id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                         unit: grade == .j1 ? "一次方程式" : grade == .j2 ? "一次関数と方程式" : "二次方程式・入試計算",
                         akitaTag: "秋田県高校入試・大問1必答",
@@ -650,91 +938,99 @@ final class AppStore: ObservableObject {
                         answer: "x = \(x)",
                         explanation: "\(a)x = \(rhs + b) より x = \(x)。移項の符号ミスに注意！",
                         estimatedMinutes: 6
-                    ))
+                    )
                 }
 
             case .japanese:
-                let kanjiSet = [
-                    ("セイセキが伸びる", "成績", "糸へんに注意"),
-                    ("イケンをまとめる", "意見", "自分の考え"),
-                    ("コンキョを示す", "根拠", "理由のよりどころ"),
-                    ("カンサツ記録を書く", "観察", "よく見ること"),
-                    ("キョウリョクして学ぶ", "協力", "力を合わせる"),
-                    ("ソンチョウする姿勢", "尊重", "大切にすること"),
-                ]
-                let item = kanjiSet[(i + Int.random(in: 0..<kanjiSet.count)) % kanjiSet.count]
-                out.append(ProblemItem(
+                let k = kanjiSet[i % kanjiSet.count]
+                item = ProblemItem(
                     id: UUID().uuidString, subject: .japanese, grade: grade, difficulty: difficulty,
                     unit: "漢字と論理表現（結論＋理由）",
                     akitaTag: "秋田県入試・漢字＆記述力",
-                    question: "カタカナを正しい漢字に直しなさい。\n「\(item.0)」",
-                    hint: item.2,
-                    answer: item.1,
+                    question: "カタカナを正しい漢字に直しなさい。\n「\(k.0)」",
+                    hint: k.2,
+                    answer: k.1,
                     explanation: "止め・はね・はらいまで丁寧に書くと入試本番でも減点されません。",
                     estimatedMinutes: 5
-                ))
+                )
 
             case .english:
+                let n = engNames[i % engNames.count]
+                let act = engActs[(i / engNames.count) % engActs.count]
+                let tm = engTimes[(i / (engNames.count * engActs.count)) % engTimes.count]
                 if grade.isElementary {
-                    let pairs = [
-                        ("Good morning.", "おはようございます。"),
-                        ("I like math and science.", "わたしは算数と理科が好きです。"),
-                        ("What sport do you like?", "あなたはどんなスポーツが好きですか。"),
-                        ("I can swim very fast.", "わたしはとても速く泳ぐことができます。"),
-                    ]
-                    let p = pairs[i % pairs.count]
-                    out.append(ProblemItem(
+                    item = ProblemItem(
                         id: UUID().uuidString, subject: .english, grade: grade, difficulty: difficulty,
                         unit: "小学基礎英語",
                         akitaTag: "長文スラッシュリーディングの土台",
-                        question: "次の英語を声に出して読み、日本語の意味を書きなさい。\n\"\(p.0)\"",
-                        hint: "主語＋動詞の順番で前から訳そう。",
-                        answer: p.1,
+                        question: "次の英語を声に出して読み、日本語の意味を書きなさい。\n\"\(n) can \(act.1) \(tm.0).\"",
+                        hint: "can は「〜できる」という意味だよ。",
+                        answer: "\(n)は\(tm.1)\(act.2)ことができます。",
                         explanation: "英語の語順のまま前から意味をとる習慣が中学英語の土台になります。",
                         estimatedMinutes: 5
-                    ))
+                    )
                 } else {
-                    let names = ["Ken", "Yuki", "My brother"]
-                    let acts = [("plays soccer", "サッカーをします"), ("studies English", "英語を勉強します"), ("reads books", "本を読みます")]
-                    let n = names[i % names.count]
-                    let act = acts[(i / 2) % acts.count]
-                    out.append(ProblemItem(
+                    item = ProblemItem(
                         id: UUID().uuidString, subject: .english, grade: grade, difficulty: difficulty,
                         unit: "英文法・英作文（意見＋理由）",
                         akitaTag: "秋田県高校入試・英作文",
-                        question: "次の日本文を英語にしなさい。\n「\(n)は毎日\(act.1)。」",
-                        hint: "三人称単数現在の s を忘れずに！",
-                        answer: "\(n) \(act.0) every day.",
+                        question: "次の日本文を英語にしなさい。\n「\(n)は\(tm.1)\(act.2)。」",
+                        hint: "三人称単数現在の s / es を忘れずに！",
+                        answer: "\(n) \(act.0) \(tm.0).",
                         explanation: "主語が三人称単数のときは動詞に s / es をつけます。",
                         estimatedMinutes: 7
-                    ))
+                    )
                 }
 
             case .science:
-                let r = Int.random(in: 2...9)
-                let amp = Double(Int.random(in: 5...25)) / 10.0
-                let v = Double(r) * amp
-                out.append(ProblemItem(
-                    id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
-                    unit: grade.isElementary ? "実験と観察（水溶液・ふりこ）" : "電流とオームの法則・実験考察",
-                    akitaTag: "秋田県入試・実験理由記述＆計算",
-                    question: grade.isElementary
-                        ? "ふりこが1往復する時間を短くするには「ふりこの長さ」「おもりの重さ」「ふれはば」のどれをどう変えればよいですか。"
-                        : "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したとき、かかる電圧は何Vですか（単位も書くこと）。",
-                    hint: grade.isElementary ? "1往復の時間は長さだけで決まるよ。" : "V = R × I（単位 V を忘れずに）",
-                    answer: grade.isElementary ? "ふりこの長さを短くする。" : "\(String(format: "%g", v))V",
-                    explanation: "実験条件の整理と単位の明記は秋田県入試理科の最重要ポイントです。",
-                    estimatedMinutes: 6
-                ))
+                if grade.isElementary {
+                    let s = elemScienceSet[i % elemScienceSet.count]
+                    item = ProblemItem(
+                        id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
+                        unit: s.0,
+                        akitaTag: "秋田県入試・実験観察の土台",
+                        question: s.1,
+                        hint: s.3,
+                        answer: s.2,
+                        explanation: "実験条件と結果をセットで覚えると中学理科でも得点源になります。",
+                        estimatedMinutes: 6
+                    )
+                } else {
+                    let mode = i % 2
+                    if mode == 0 {
+                        let r = Int.random(in: 2...12)
+                        let amp = Double(Int.random(in: 4...28)) / 10.0
+                        let v = Double(r) * amp
+                        item = ProblemItem(
+                            id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
+                            unit: "電流とオームの法則",
+                            akitaTag: "秋田県入試・実験考察＆計算",
+                            question: "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したとき、かかる電圧は何Vですか（単位も書くこと）。",
+                            hint: "V = R × I（単位 V を忘れずに）",
+                            answer: "\(String(format: "%g", v))V",
+                            explanation: "オームの法則と単位の明記は秋田県入試理科の最重要ポイントです。",
+                            estimatedMinutes: 6
+                        )
+                    } else {
+                        let mass = Int.random(in: 2...9) * 10
+                        let vol = [5, 10, 20, 25].randomElement()!
+                        let density = Double(mass) / Double(vol)
+                        item = ProblemItem(
+                            id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
+                            unit: "物質の密度計算",
+                            akitaTag: "秋田県入試・物理化学計算",
+                            question: "質量 \(mass)g、体積 \(vol)cm³ の物体の密度は何g/cm³ですか。",
+                            hint: "密度 ＝ 質量 ÷ 体積",
+                            answer: "\(String(format: "%g", density))g/cm³",
+                            explanation: "密度の公式と単位（g/cm³）を正確に押さえましょう。",
+                            estimatedMinutes: 6
+                        )
+                    }
+                }
 
             case .social:
-                let qs = [
-                    ("秋田県など東北地方で米づくりがさかんな理由を「水」と「地形」を使って説明しなさい。", "雪どけ水など豊かな水に恵まれ、広い平野があるから。", "自然環境と農業のつながりを考えよう。"),
-                    ("日本国憲法の三大原則をすべて漢字で書きなさい。", "国民主権、基本的人権の尊重、平和主義", "3つとも漢字ミスに注意。"),
-                    ("商品の「需要」が増え「供給」が減ったとき、価格はどう変化しますか。", "価格は上がる。", "買いたい人と品物の数のバランスを考えよう。"),
-                ]
-                let q = qs[i % qs.count]
-                out.append(ProblemItem(
+                let q = socialSet[i % socialSet.count]
+                item = ProblemItem(
                     id: UUID().uuidString, subject: .social, grade: grade, difficulty: difficulty,
                     unit: "地理・歴史・公民 資料と記述",
                     akitaTag: "秋田県入試・資料読み取り記述",
@@ -743,8 +1039,16 @@ final class AppStore: ObservableObject {
                     answer: q.1,
                     explanation: "用語だけでなく「なぜそうなるか」を1文で説明できる力を育てましょう。",
                     estimatedMinutes: 6
-                ))
+                )
             }
+            i += 1
+
+            let normKey = item.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: "")
+            if usedQuestions.contains(normKey) {
+                continue
+            }
+            usedQuestions.insert(normKey)
+            out.append(item)
         }
         return out
     }

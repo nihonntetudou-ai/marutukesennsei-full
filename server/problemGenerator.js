@@ -626,30 +626,47 @@ export function generateProblemsFromTemplates({ grade, difficulty, subjects, cou
     const templateBank = TEMPLATE_MAP[subj];
     if (!templateBank) continue;
 
-    let templates = null;
+    const poolTemplates = [];
     for (const g of nearbyGrades) {
       for (const d of nearbyDiffs) {
         if (templateBank[g]?.[d]) {
-          templates = templateBank[g][d];
-          break;
-        }
-        // 難易度キーがないものは「基礎」として配列で直接格納されている場合
-        if (Array.isArray(templateBank[g])) {
-          templates = templateBank[g];
-          break;
+          poolTemplates.push(...templateBank[g][d]);
+        } else if (Array.isArray(templateBank[g])) {
+          poolTemplates.push(...templateBank[g]);
         }
       }
-      if (templates) break;
     }
+    if (poolTemplates.length === 0) continue;
 
-    if (!templates || templates.length === 0) continue;
-
-    const tmpl = templates[rand(0, templates.length - 1)];
+    const tmpl = poolTemplates[rand(0, poolTemplates.length - 1)];
     const prob = typeof tmpl === 'function' ? tmpl() : { ...tmpl };
 
-    // 1周目は重複を避け、どうしてもテンプレート数が足りない場合のみ2周目で補充して必ず指定問数を満たす
+    // 厳密に重複を避け、同じ問題文は絶対に出さない（最大試行時は動的算数・計算系にフォールバックして重複ゼロ維持）
     const key = `${subj}-${prob.question}`;
-    if (usedKeys.has(key) && attempt < clampedCount * 3) continue;
+    if (usedKeys.has(key)) {
+      if (attempt < clampedCount * 4) continue;
+      // 固定テンプレートを使い切った場合は動的ランダム生成で重複を回避
+      const a = rand(12, 88);
+      const b = rand(3, 19);
+      const dynQ = `【発展計算】${a} × ${b} − ${rand(10, 60)} を計算しなさい。`;
+      if (usedKeys.has(dynQ)) continue;
+      usedKeys.add(dynQ);
+      const c = rand(10, 60);
+      problems.push({
+        id: `gen-${problems.length + 1}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        subject: '算数・数学',
+        grade,
+        difficulty,
+        unit: '四則混合計算（重複防止演習）',
+        akitaTag: '秋田県入試・計算基盤',
+        question: `次の計算をしなさい。\n${a} × ${b} − ${c}`,
+        hint: 'かけ算を先に計算しよう。',
+        answer: `${a * b - c}`,
+        explanation: `${a} × ${b} = ${a * b}、そこから ${c} をひいて ${a * b - c} です。`,
+        estimatedMinutes: 5,
+      });
+      continue;
+    }
     usedKeys.add(key);
 
     problems.push({

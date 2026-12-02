@@ -53,6 +53,7 @@ struct PrintsTabView: View {
     @State private var similarTarget: ProblemItem?
     @State private var showPlanSheet: Bool = false
     @State private var showUnderstandingTest: Bool = false
+    @State private var isGeneratingWeek: Bool = false
     @State private var displayLimit: Int = 30
     @State private var studySeconds: Int = 0
     @State private var timerRunning: Bool = false
@@ -270,14 +271,27 @@ struct PrintsTabView: View {
                 }
 
                 Button {
-                    store.regenerateWeeklyPrints()
+                    Task {
+                        isGeneratingWeek = true
+                        await store.regenerateWeeklyPrintsWithAI()
+                        isGeneratingWeek = false
+                    }
                 } label: {
-                    Label("新しい1週間を作成", systemImage: "arrow.clockwise")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .officialGlassCard(cornerRadius: 14)
+                    HStack(spacing: 6) {
+                        if isGeneratingWeek {
+                            ProgressView().controlSize(.small)
+                            Text("AI作問・確認中...")
+                        } else {
+                            Image(systemName: "sparkles")
+                            Text("新しい1週間を作成")
+                        }
+                    }
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .officialGlassCard(cornerRadius: 14)
                 }
+                .disabled(isGeneratingWeek)
                 .foregroundStyle(.primary)
             }
 

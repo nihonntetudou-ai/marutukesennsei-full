@@ -59,8 +59,12 @@ export function generateLocalProblems(
   const activeSubjects: Subject[] = subjects.length > 0 ? subjects : ['算数・数学', '国語'];
   const isJunior = ['中1', '中2', '中3'].includes(grade);
 
-  for (let i = 0; i < clamped; i++) {
-    const subj = activeSubjects[i % activeSubjects.length];
+  const usedQuestions = new Set<string>();
+  let guard = 0;
+  let i = 0;
+  while (list.length < clamped && guard < clamped * 12) {
+    guard++;
+    const subj = activeSubjects[list.length % activeSubjects.length];
     let unit = '';
     let question = '';
     let answer = '';
@@ -69,20 +73,31 @@ export function generateLocalProblems(
 
     if (subj === '算数・数学') {
       if (!isJunior) {
+        const mode = i % 3;
         const a = rand(12, 96);
         const b = rand(3, 18);
-        unit = grade === '小4' ? 'かけ算とわり算' : grade === '小5' ? '小数と割合' : '比と速さ・分数';
-        question =
-          i % 2 === 0
-            ? `次の計算をしなさい。\n${a} × ${b}`
-            : `定価${a * 20}円の品物を20%引きで買うと代金はいくらですか。`;
-        answer = i % 2 === 0 ? `${a * b}` : `${Math.round(a * 20 * 0.8)}円`;
-        hint = i % 2 === 0 ? '位をそろえて筆算しよう。' : '定価 × 0.8 で求めよう。';
+        if (mode === 0) {
+          unit = grade === '小4' ? 'かけ算とわり算' : grade === '小5' ? '小数と割合' : '比と速さ・分数';
+          question = `次の計算をしなさい。\n${a} × ${b}`;
+          answer = `${a * b}`;
+          hint = '位をそろえて筆算しよう。';
+        } else if (mode === 1) {
+          const pct = pick([10, 20, 25, 30, 40]);
+          unit = '割合と百分率';
+          question = `定価${a * 20}円の品物を${pct}%引きで買うと代金はいくらですか。`;
+          answer = `${Math.round(a * 20 * ((100 - pct) / 100))}円`;
+          hint = `定価 × ${(100 - pct) / 100} で求めよう。`;
+        } else {
+          unit = '四則混合計算';
+          question = `次の計算をしなさい。\n${a * 3} + ${b} × 4`;
+          answer = `${a * 3 + b * 4}`;
+          hint = 'かけ算を先に計算しよう。';
+        }
         akitaTag = '秋田県入試・大問1計算基盤';
       } else {
-        const a = rand(2, 7);
-        const x = rand(-6, 9);
-        const b = rand(1, 15);
+        const a = rand(2, 8);
+        const x = rand(-7, 11);
+        const b = rand(1, 16);
         const rhs = a * x - b;
         unit = grade === '中1' ? '一次方程式' : grade === '中2' ? '一次関数と連立方程式' : '二次方程式と関数';
         question = `次の方程式を解きなさい。\n${a}x − ${b} = ${rhs}`;
@@ -97,72 +112,108 @@ export function generateLocalProblems(
         { q: 'キョウリョクして取り組む', a: '協力', h: '力を合わせる' },
         { q: 'コンキョを示す', a: '根拠', h: '理由のよりどころ' },
         { q: 'カンサツ記録を書く', a: '観察', h: 'よく見ること' },
+        { q: 'ソンチョウする姿勢', a: '尊重', h: '大切にすること' },
+        { q: 'キョウツウ点を探す', a: '共通', h: 'どちらも同じ' },
+        { q: 'カダイを解決する', a: '課題', h: '取り組むべき問題' },
+        { q: 'セキニンを果たす', a: '責任', h: '引き受けた務め' },
+        { q: 'カンキョウを守る', a: '環境', h: 'まわりの自然' },
+        { q: 'ショウライの夢', a: '将来', h: 'これからの未来' },
+        { q: 'シュウカンをつける', a: '習慣', h: '毎日のくり返し' },
+        { q: 'キソを固める', a: '基礎', h: '土台になる部分' },
+        { q: 'ヒョウゲンを工夫する', a: '表現', h: '言葉で伝えること' },
+        { q: 'ケンキュウの成果', a: '研究', h: '深く調べること' },
       ];
-      const w = words[(i + rand(0, 4)) % words.length];
+      const w = words[i % words.length];
       unit = '漢字と論理表現';
       question = `カタカナを正しい漢字になおしなさい。\n「${w.q}」`;
       answer = w.a;
       hint = w.h;
       akitaTag = '秋田県入試・漢字＆記述基礎';
     } else if (subj === '英語') {
+      const names = ['Ken', 'Yuki', 'My sister', 'My brother', 'Sora', 'Hana'];
+      const acts = [
+        { s: 'plays soccer', base: 'play soccer', jp: 'サッカーをします' },
+        { s: 'studies English', base: 'study English', jp: '英語を勉強します' },
+        { s: 'reads books', base: 'read books', jp: '本を読みます' },
+        { s: 'plays the piano', base: 'play the piano', jp: 'ピアノをひきます' },
+        { s: 'listens to music', base: 'listen to music', jp: '音楽を聴きます' },
+        { s: 'watches TV', base: 'watch TV', jp: 'テレビを見ます' },
+      ];
+      const times = [
+        { en: 'every day', jp: '毎日' },
+        { en: 'after school', jp: '放課後に' },
+        { en: 'on Sundays', jp: '日曜日に' },
+      ];
+      const n = names[i % names.length];
+      const act = acts[Math.floor(i / names.length) % acts.length];
+      const tm = times[Math.floor(i / (names.length * acts.length)) % times.length];
       if (!isJunior) {
-        const pairs = [
-          { en: 'Good morning.', jp: 'おはようございます。' },
-          { en: 'I like math.', jp: 'わたしは算数が好きです。' },
-          { en: 'What sport do you like?', jp: 'どんなスポーツが好きですか。' },
-          { en: 'I can swim fast.', jp: 'わたしは速く泳げます。' },
-        ];
-        const p = pick(pairs);
         unit = '小学基礎英語';
-        question = `次の英語を日本語にしなさい。\n"${p.en}"`;
-        answer = p.jp;
-        hint = '主語と動詞を前から訳そう。';
+        question = `次の英語を声に出して読み、日本語にしなさい。\n"${n} can ${act.base} ${tm.en}."`;
+        answer = `${n}は${tm.jp}${act.jp}ことができます。`;
+        hint = 'can は「〜できる」という意味だよ。';
         akitaTag = '英語長文・速読の土台';
       } else {
-        const subjs = ['Ken', 'My sister', ' Yuki'];
-        const verbs = [
-          { s: 'plays tennis', jp: 'テニスをします' },
-          { s: 'studies English', jp: '英語を勉強します' },
-          { s: 'reads books', jp: '本を読みます' },
-        ];
-        const s = pick(subjs).trim();
-        const v = pick(verbs);
         unit = '英文法・英作文';
-        question = `次の日本文を英語にしなさい。\n「${s}は毎日${v.jp}。」`;
-        answer = `${s} ${v.s} every day.`;
+        question = `次の日本文を英語にしなさい。\n「${n}は${tm.jp}${act.jp}。」`;
+        answer = `${n} ${act.s} ${tm.en}.`;
         hint = '三人称単数の s に注意しよう。';
         akitaTag = '秋田県入試・英作文';
       }
     } else if (subj === '理科') {
-      const r = rand(2, 9);
-      const amp = (rand(5, 25) / 10).toFixed(1);
-      unit = isJunior ? '電流とオームの法則・実験考察' : '実験と観察の基礎';
-      question = isJunior
-        ? `${r}Ωの抵抗に ${amp}A の電流を流したとき、電圧は何Vですか。`
-        : 'リトマス紙に酸性の水溶液をつけると、何色から何色に変化しますか。';
-      answer = isJunior
-        ? `${(r * Number(amp)).toFixed(1).replace(/\.0$/, '')}V`
-        : '青色リトマス紙が赤色に変化する。';
-      hint = isJunior ? '電圧 V = 抵抗 R × 電流 I' : '「酸＝赤になる」と覚えよう。';
+      if (isJunior) {
+        const mode = i % 3;
+        if (mode === 0) {
+          const r = rand(2, 12);
+          const amp = (rand(4, 28) / 10).toFixed(1);
+          unit = '電流とオームの法則';
+          question = `${r}Ωの抵抗に ${amp}A の電流を流したとき、電圧は何Vですか。`;
+          answer = `${(r * Number(amp)).toFixed(1).replace(/\.0$/, '')}V`;
+          hint = '電圧 V = 抵抗 R × 電流 I';
+        } else if (mode === 1) {
+          const mass = rand(2, 9) * 10;
+          const vol = pick([5, 10, 20, 25]);
+          unit = '物質の密度';
+          question = `質量 ${mass}g、体積 ${vol}cm³ の物体の密度は何g/cm³ですか。`;
+          answer = `${(mass / vol).toFixed(2).replace(/\.?0+$/, '')}g/cm³`;
+          hint = '密度 ＝ 質量 ÷ 体積';
+        } else {
+          const salt = rand(5, 25);
+          const water = pick([75, 80, 95, 100]) - salt;
+          unit = '質量パーセント濃度';
+          question = `食塩 ${salt}g を水 ${water}g に溶かした食塩水の濃度は何%ですか（小数第1位まで）。`;
+          answer = `${((salt / (salt + water)) * 100).toFixed(1).replace(/\.0$/, '')}%`;
+          hint = '濃度(%) ＝ 溶質 ÷ 溶液全体 × 100';
+        }
+      } else {
+        const elems = [
+          { u: '水溶液の性質', q: '青色リトマス紙が赤色に変化する水溶液は何性ですか。', a: '酸性', h: '「酸＝赤」と覚えよう。' },
+          { u: 'ふりこのきまり', q: 'ふりこが1往復する時間を短くするには、何を変えればよいですか。', a: 'ふりこの長さを短くする。', h: '長さだけが関係するよ。' },
+          { u: '植物のつくり', q: '葉にデンプンができているか調べる薬品は何ですか。', a: 'ヨウ素液', h: '青紫色に変化するよ。' },
+          { u: 'てこのはたらき', q: 'てこが水平につり合うとき、支点からの距離と何の積が等しくなりますか。', a: 'おもりの重さ', h: '距離×重さだよ。' },
+          { u: '電流と電磁石', q: '電磁石を強くする方法を1つ書きなさい。', a: '電流を大きくする（または巻き数を増やす）。', h: '電池の数やコイルを考えよう。' },
+          { u: 'ものの燃え方', q: 'ものが燃えるときに必要な、空気中に約21%含まれる気体は何ですか。', a: '酸素', h: '火が激しく燃える気体だよ。' },
+        ];
+        const e = elems[i % elems.length];
+        unit = e.u;
+        question = e.q;
+        answer = e.a;
+        hint = e.h;
+      }
       akitaTag = '秋田県入試・理科実験計算';
     } else {
       unit = isJunior ? '地理・歴史・公民総合' : '都道府県と日本の産業・歴史';
       const qs = [
-        {
-          q: '秋田県で米づくりがさかんな理由を「水」と「地形」に注目して簡単に書きなさい。',
-          a: '雪どけ水など豊かな水と広い平野に恵まれているから。',
-          h: '東北地方の自然環境を思い出そう。',
-        },
-        {
-          q: '日本国憲法の三大原則をすべて書きなさい。',
-          a: '国民主権・基本的人権の尊重・平和主義',
-          h: '漢字で正確に書こう。',
-        },
-        {
-          q: '商品の「需要」が増え「供給」が減ると、価格はどう変化しますか。',
-          a: '価格は上がる。',
-          h: '買いたい人が多く品物が少ない状態を考えよう。',
-        },
+        { q: '秋田県で米づくりがさかんな理由を「水」と「地形」に注目して簡単に書きなさい。', a: '雪どけ水など豊かな水と広い平野に恵まれているから。', h: '東北地方の自然環境を思い出そう。' },
+        { q: '日本国憲法の三大原則をすべて書きなさい。', a: '国民主権・基本的人権の尊重・平和主義', h: '漢字で正確に書こう。' },
+        { q: '商品の「需要」が増え「供給」が減ると、価格はどう変化しますか。', a: '価格は上がる。', h: '買いたい人が多く品物が少ない状態を考えよう。' },
+        { q: '秋田県にある日本で最も深い湖の名前を漢字で書きなさい。', a: '田沢湖', h: '水深423.4mの湖だよ。' },
+        { q: '東北地方を南北に走る日本で最も長い山脈の名前を書きなさい。', a: '奥羽山脈', h: '秋田県と岩手県の境にあるよ。' },
+        { q: '1192年ごろに鎌倉幕府を開いた人物の名前を書きなさい。', a: '源頼朝', h: '武士による最初の政権だよ。' },
+        { q: '日本の国会は衆議院と何院の二院制ですか。', a: '参議院', h: '2つの院の名前を思い出そう。' },
+        { q: '秋田県と青森県の県境にある世界自然遺産の名前を書きなさい。', a: '白神山地', h: 'ブナの原生林で有名だよ。' },
+        { q: '江戸時代の鎖国中に長崎の出島で貿易を許されたヨーロッパの国はどこですか。', a: 'オランダ', h: 'ヨーロッパで唯一だよ。' },
+        { q: '国の権力を立法・行政・司法の3つに分ける仕組みを何といいますか。', a: '三権分立', h: '互いに監視する仕組みだよ。' },
       ];
       const item = qs[i % qs.length];
       question = item.q;
@@ -170,9 +221,13 @@ export function generateLocalProblems(
       hint = item.h;
       akitaTag = '秋田県入試・資料と記述';
     }
+    i++;
+
+    if (usedQuestions.has(question)) continue;
+    usedQuestions.add(question);
 
     list.push({
-      id: `loc-${Date.now().toString(36)}-${i}`,
+      id: `loc-${Date.now().toString(36)}-${list.length}`,
       subject: subj,
       grade,
       difficulty,
