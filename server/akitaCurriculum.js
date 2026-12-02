@@ -540,6 +540,8 @@ export function buildWeeklyProblems({
   subjects,
   dailyProblemCount,
   includeElementaryEnglish,
+  subjectBalance = 'even',
+  mathStyle = 'balanced',
   schoolNotes = [],
   wrongBank = [],
 }) {
@@ -596,6 +598,8 @@ export function buildWeeklyProblems({
     difficulty,
     subjects: activeSubjects,
     count: totalNeeded,
+    subjectBalance,
+    mathStyle,
   });
 
   const combinedPool = [...noteProblems, ...retryProblems, ...generatedPool, ...candidatePool];

@@ -611,6 +611,8 @@ final class AppStore: ObservableObject {
         let createPrompt = """
         あなたは「丸つけ先生」のAI問題作成講師です。
         学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
+        教科バランス方針:\(settings.subjectBalance.rawValue)（均等設定時は全対象教科を偏りなく均等配分）
+        算数・数学の出題スタイル:\(settings.mathStyle.rawValue)
         7日分の完全オリジナル問題を作成してください。
         【厳守】7日間の全問題で同じ問題・酷似した重複は絶対禁止です。1問ごとに異なる数値・題材で作ってください。
         JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"秋田県入試タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
@@ -706,7 +708,7 @@ final class AppStore: ObservableObject {
 
     static func enforceUniqueWeek(days: [DailyPrint], settings: StudySettings) -> [DailyPrint] {
         var seen = Set<String>()
-        let subjs = settings.subjects.isEmpty ? Subject.allCases : settings.subjects
+        var seq = 0
         return days.map { day in
             var copy = day
             var uniqueProbs: [ProblemItem] = []
@@ -714,27 +716,28 @@ final class AppStore: ObservableObject {
                 var chosen = prob
                 let key = chosen.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: "")
                 if seen.contains(key) {
-                    let candidates = generateProblems(grade: settings.grade, difficulty: settings.difficulty, subjects: [prob.subject], count: 8)
+                    let candidates = generateProblems(
+                        grade: settings.grade,
+                        difficulty: settings.difficulty,
+                        subjects: [prob.subject],
+                        count: 10,
+                        subjectBalance: .even,
+                        mathStyle: settings.mathStyle
+                    )
                     if let fresh = candidates.first(where: {
                         !seen.contains($0.question.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: ""))
                     }) {
                         chosen = fresh
                     } else {
-                        let a = Int.random(in: 13...89)
-                        let b = Int.random(in: 3...17)
-                        let c = Int.random(in: 10...50)
-                        chosen = ProblemItem(
-                            id: "uniq-\(day.dayIndex)-\(idx)-\(UUID().uuidString.prefix(5))",
-                            subject: subjs[idx % subjs.count],
+                        // 重複回避時も必ず元の教科（prob.subject）のままユニーク問題を生成（算数へ偏らせない）
+                        seq += 1
+                        chosen = Self.uniqueFallbackForSubject(
+                            prob.subject,
                             grade: settings.grade,
                             difficulty: settings.difficulty,
-                            unit: "計算総合演習",
-                            akitaTag: "秋田県入試・計算基盤",
-                            question: "次の計算をしなさい。\n\(a) × \(b) − \(c)",
-                            hint: "かけ算を先に計算しよう。",
-                            answer: "\(a * b - c)",
-                            explanation: "\(a) × \(b) = \(a * b) から \(c) を引くと \(a * b - c) です。",
-                            estimatedMinutes: 5
+                            dayIndex: day.dayIndex,
+                            slotIndex: idx,
+                            seq: seq
                         )
                     }
                 }
@@ -743,6 +746,96 @@ final class AppStore: ObservableObject {
             }
             copy.problems = uniqueProbs
             return copy
+        }
+    }
+
+    private static func uniqueFallbackForSubject(
+        _ subject: Subject,
+        grade: GradeLevel,
+        difficulty: Difficulty,
+        dayIndex: Int,
+        slotIndex: Int,
+        seq: Int
+    ) -> ProblemItem {
+        let id = "uniq-\(dayIndex)-\(slotIndex)-\(seq)-\(UUID().uuidString.prefix(4))"
+        switch subject {
+        case .japanese:
+            let kanjiPool = [
+                ("セイセキ", "成績"), ("イケン", "意見"), ("コンキョ", "根拠"), ("カンサツ", "観察"),
+                ("キョウリョク", "協力"), ("ソンチョウ", "尊重"), ("キョウツウ", "共通"), ("カダイ", "課題"),
+                ("セキニン", "責任"), ("カンキョウ", "環境"), ("ショウライ", "将来"), ("シュウカン", "習慣"),
+            ]
+            let pair = kanjiPool[seq % kanjiPool.count]
+            return ProblemItem(
+                id: id, subject: .japanese, grade: grade, difficulty: difficulty,
+                unit: "漢字・語彙確認", akitaTag: "秋田県入試・漢字基礎",
+                question: "（Day\(dayIndex)演習\(seq)）次のカタカナを正しい漢字に直しなさい。\n「\(pair.0)を大切にして取り組む。」",
+                hint: "止め・はね・はらいに注意しよう。",
+                answer: pair.1,
+                explanation: "「\(pair.1)」は入試や模試でよく出題される重要漢字です。",
+                estimatedMinutes: 5
+            )
+        case .english:
+            let names = ["Ken", "Yuki", "Hana", "Sora", "Mika", "Ren"]
+            let acts = [("plays soccer", "サッカーをします"), ("studies math", "数学を勉強します"), ("reads books", "本を読みます"), ("walks to school", "学校へ歩いて行きます")]
+            let n = names[seq % names.count]
+            let act = acts[(seq / names.count) % acts.count]
+            return ProblemItem(
+                id: id, subject: .english, grade: grade, difficulty: difficulty,
+                unit: grade.isElementary ? "小学基礎英語" : "英文法・英作文", akitaTag: "秋田県入試・英語基礎",
+                question: grade.isElementary
+                    ? "（Day\(dayIndex)）次の英語を読んで日本語にしなさい。\n\"\(n) \(act.0) every day.\""
+                    : "（Day\(dayIndex)）次の日本文を英語にしなさい。\n「\(n)は毎日\(act.1)。」",
+                hint: "主語＋動詞の語順と三単現の s に気をつけよう。",
+                answer: grade.isElementary ? "\(n)は毎日\(act.1)。" : "\(n) \(act.0) every day.",
+                explanation: "主語が三人称単数のときは動詞に s をつけます。",
+                estimatedMinutes: 6
+            )
+        case .science:
+            let r = Int.random(in: 2...14)
+            let amp = Double(Int.random(in: 3...24)) / 10.0
+            let v = Double(r) * amp
+            return ProblemItem(
+                id: id, subject: .science, grade: grade, difficulty: difficulty,
+                unit: grade.isElementary ? "実験と観察" : "電流とオームの法則", akitaTag: "秋田県入試・理科計算＆考察",
+                question: grade.isElementary
+                    ? "（Day\(dayIndex)演習\(seq)）水溶液の性質を調べるリトマス紙で、青色から赤色に変わる水溶液は何性ですか。"
+                    : "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したときの電圧は何Vですか。",
+                hint: grade.isElementary ? "「酸＝赤」と覚えよう。" : "V = R × I（単位も書こう）",
+                answer: grade.isElementary ? "酸性" : "\(String(format: "%g", v))V",
+                explanation: "実験条件と単位を正確に押さえましょう。",
+                estimatedMinutes: 6
+            )
+        case .social:
+            let qs = [
+                ("秋田県にある日本で最も深い湖の名前を書きなさい。", "田沢湖"),
+                ("秋田県と青森県にまたがる世界自然遺産の名前を書きなさい。", "白神山地"),
+                ("東北地方を南北に走る日本最長の山脈の名前を書きなさい。", "奥羽山脈"),
+                ("日本国憲法の三大原則をすべて書きなさい。", "国民主権・基本的人権の尊重・平和主義"),
+            ]
+            let q = qs[seq % qs.count]
+            return ProblemItem(
+                id: id, subject: .social, grade: grade, difficulty: difficulty,
+                unit: "地理・歴史・公民確認", akitaTag: "秋田県入試・資料と知識",
+                question: "（Day\(dayIndex)確認\(seq)）\(q.0)",
+                hint: "漢字ミスに気をつけて書こう。",
+                answer: q.1,
+                explanation: "秋田県や日本の重要事項は漢字で正確に書けるようにしておこう。",
+                estimatedMinutes: 5
+            )
+        case .math:
+            let a = Int.random(in: 13...89)
+            let b = Int.random(in: 3...17)
+            let c = Int.random(in: 10...50)
+            return ProblemItem(
+                id: id, subject: .math, grade: grade, difficulty: difficulty,
+                unit: "四則混合計算", akitaTag: "秋田県入試・計算基盤",
+                question: "次の計算をしなさい。\n\(a) × \(b) − \(c)",
+                hint: "かけ算を先に計算しよう。",
+                answer: "\(a * b - c)",
+                explanation: "\(a) × \(b) = \(a * b) から \(c) を引くと \(a * b - c) です。",
+                estimatedMinutes: 5
+            )
         }
     }
 
@@ -783,7 +876,14 @@ final class AppStore: ObservableObject {
         }
 
         let needed = min(1000, perDay * 7)
-        pool.append(contentsOf: generateProblems(grade: settings.grade, difficulty: settings.difficulty, subjects: subjs, count: needed))
+        pool.append(contentsOf: generateProblems(
+            grade: settings.grade,
+            difficulty: settings.difficulty,
+            subjects: subjs,
+            count: needed,
+            subjectBalance: settings.subjectBalance,
+            mathStyle: settings.mathStyle
+        ))
 
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
@@ -815,10 +915,25 @@ final class AppStore: ObservableObject {
         return enforceUniqueWeek(days: days, settings: settings)
     }
 
-    static func generateProblems(grade: GradeLevel, difficulty: Difficulty, subjects: [Subject], count: Int) -> [ProblemItem] {
+    static func generateProblems(
+        grade: GradeLevel,
+        difficulty: Difficulty,
+        subjects: [Subject],
+        count: Int,
+        subjectBalance: SubjectBalanceMode = .even,
+        mathStyle: MathStyleMode = .balanced
+    ) -> [ProblemItem] {
         var out: [ProblemItem] = []
         var usedQuestions = Set<String>()
         let clamped = min(1000, max(1, count))
+        var weightedSubjects: [Subject] = []
+        let baseSubjs = subjects.isEmpty ? Subject.allCases : subjects
+        for s in baseSubjs {
+            weightedSubjects.append(s)
+            if subjectBalance == .mathFocus && s == .math { weightedSubjects.append(s) }
+            if subjectBalance == .languageFocus && (s == .japanese || s == .english) { weightedSubjects.append(s) }
+            if subjectBalance == .sciSocFocus && (s == .science || s == .social) { weightedSubjects.append(s) }
+        }
 
         let kanjiSet = [
             ("セイセキが伸びる", "成績", "糸へんに注意"),
@@ -877,13 +992,13 @@ final class AppStore: ObservableObject {
         var guardLoop = 0
         while out.count < clamped && guardLoop < clamped * 12 {
             guardLoop += 1
-            let subj = subjects[out.count % subjects.count]
+            let subj = weightedSubjects[out.count % weightedSubjects.count]
             var item: ProblemItem
 
             switch subj {
             case .math:
                 if grade.isElementary {
-                    let mode = i % 3
+                    let mode = mathStyle == .calcFocus ? 0 : (mathStyle == .wordFocus ? 1 : i % 3)
                     let a = Int.random(in: 14...95)
                     let b = Int.random(in: 4...19)
                     if mode == 0 {

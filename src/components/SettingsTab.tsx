@@ -342,6 +342,62 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </div>
             </div>
 
+            {/* 教科バランス＆算数・数学の計算バランス設定 */}
+            <div className="grid sm:grid-cols-2 gap-3 pt-1">
+              <div className="bg-stone-50 border border-stone-200 rounded-xl p-3 space-y-2">
+                <div className="text-xs font-bold text-stone-800">5教科の出題バランス</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['even', '5教科均等'],
+                      ['math_focus', '算数・数学少し多め'],
+                      ['language_focus', '国語・英語少し多め'],
+                      ['sci_soc_focus', '理科・社会少し多め'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setForm({ ...form, subjectBalance: val })}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                        (form.subjectBalance || 'even') === val
+                          ? 'bg-[#E63946] text-white border-[#E63946]'
+                          : 'bg-white text-stone-700 border-stone-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-stone-50 border border-stone-200 rounded-xl p-3 space-y-2">
+                <div className="text-xs font-bold text-stone-800">算数・数学の計算/文章題バランス</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['balanced', 'バランス'],
+                      ['calc_focus', '計算中心'],
+                      ['word_focus', '文章題・応用'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setForm({ ...form, mathStyle: val })}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                        (form.mathStyle || 'balanced') === val
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-700 border-stone-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {isElementary && (
               <label className="flex items-start gap-2.5 bg-sky-50 border border-sky-200 rounded-xl p-3 cursor-pointer">
                 <input

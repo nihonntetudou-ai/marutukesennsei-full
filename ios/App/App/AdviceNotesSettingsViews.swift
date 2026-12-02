@@ -488,6 +488,33 @@ struct SettingsAndPlanTabView: View {
                     .font(.caption.bold())
                     .tint(Color.redPen)
             }
+
+            Divider()
+
+            HStack {
+                Text("5教科の出題バランス")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("バランス", selection: $draft.subjectBalance) {
+                    ForEach(SubjectBalanceMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("算数の計算/文章題")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("算数スタイル", selection: $draft.mathStyle) {
+                    ForEach(MathStyleMode.allCases) { st in
+                        Text(st.rawValue).tag(st)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 210)
+            }
         }
         .padding(14)
         .officialGlassCard(cornerRadius: 16)

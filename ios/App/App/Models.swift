@@ -234,6 +234,21 @@ struct SchoolNote: Codable, Identifiable, Equatable {
     var aiSummary: String
 }
 
+enum SubjectBalanceMode: String, Codable, CaseIterable, Identifiable {
+    case even = "5教科均等"
+    case mathFocus = "算数・数学少し多め"
+    case languageFocus = "国語・英語少し多め"
+    case sciSocFocus = "理科・社会少し多め"
+    var id: String { rawValue }
+}
+
+enum MathStyleMode: String, Codable, CaseIterable, Identifiable {
+    case balanced = "バランス"
+    case calcFocus = "計算中心"
+    case wordFocus = "文章題・応用"
+    var id: String { rawValue }
+}
+
 struct StudySettings: Codable, Equatable {
     var studentName: String = "学習者"
     var grade: GradeLevel = .e5
@@ -242,6 +257,8 @@ struct StudySettings: Codable, Equatable {
     var dailyProblemCount: Int = 5
     var includeElementaryEnglish: Bool = true
     var subjects: [Subject] = Subject.allCases
+    var subjectBalance: SubjectBalanceMode = .even
+    var mathStyle: MathStyleMode = .balanced
     var reminderEnabled: Bool = true
     var reminderHour: Int = 17
     var reminderMinute: Int = 0

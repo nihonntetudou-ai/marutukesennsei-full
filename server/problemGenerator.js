@@ -600,10 +600,156 @@ const ALL_DIFFICULTIES = ['基礎', '標準', '応用'];
  * @param {number} opts.count 生成する問題の総数（最大1000）
  * @returns {Array} 問題配列
  */
-export function generateProblemsFromTemplates({ grade, difficulty, subjects, count }) {
+function buildSubjectSchedule(subjects, count, subjectBalance = 'even') {
+  const active = subjects && subjects.length > 0 ? subjects : ['国語', '算数・数学', '英語', '理科', '社会'];
+  const weighted = [];
+  for (const s of active) {
+    weighted.push(s);
+    if (subjectBalance === 'math_focus' && s === '算数・数学') weighted.push(s);
+    if (subjectBalance === 'language_focus' && (s === '国語' || s === '英語')) weighted.push(s);
+    if (subjectBalance === 'sci_soc_focus' && (s === '理科' || s === '社会')) weighted.push(s);
+  }
+  const schedule = [];
+  for (let i = 0; i < count; i++) {
+    schedule.push(weighted[i % weighted.length]);
+  }
+  return schedule;
+}
+
+function buildDynamicFallbackBySubject(subj, grade, difficulty, seq) {
+  const isJunior = ['中1', '中2', '中3'].includes(grade);
+  if (subj === '国語') {
+    const pairs = [
+      ['キョウツウ', '共通', 'どちらも同じ'],
+      ['カダイ', '課題', '解決すべき問題'],
+      ['セキニン', '責任', '引き受けた務め'],
+      ['カンキョウ', '環境', 'まわりの自然'],
+      ['シュウカン', '習慣', '毎日のくり返し'],
+      ['ヒョウゲン', '表現', '言葉で伝える'],
+      ['ケンキュウ', '研究', '深く調べる'],
+      ['ショウライ', '将来', 'これからの未来'],
+      ['キョウリョク', '協力', '力を合わせる'],
+      ['ソンチョウ', '尊重', '大切にする'],
+    ];
+    const [kana, kanji, hint] = pairs[seq % pairs.length];
+    return {
+      unit: '漢字・語彙演習',
+      akitaTag: '秋田県入試・漢字＆記述基礎',
+      question: `次の文のカタカナを正しい漢字に直し、短文の中でどう使われるか確認しなさい。（問${seq + 1}）\n「${kana}を意識して行動する。」`,
+      hint,
+      answer: kanji,
+      explanation: `「${kanji}」は秋田県入試の国語で頻出の漢字です。`,
+      estimatedMinutes: 5,
+    };
+  }
+  if (subj === '英語') {
+    const names = ['Ken', 'Yuki', 'Hana', 'Sora', 'My brother', 'My sister'];
+    const acts = [
+      ['plays soccer', 'サッカーをする'],
+      ['studies math', '数学を勉強する'],
+      ['reads books', '本を読む'],
+      ['plays the piano', 'ピアノをひく'],
+      ['listens to music', '音楽を聴く'],
+      ['walks to school', '学校へ歩いて行く'],
+    ];
+    const times = [
+      ['every day', '毎日'],
+      ['after school', '放課後に'],
+      ['on Sundays', '日曜日に'],
+      ['in the morning', '朝に'],
+    ];
+    const n = names[seq % names.length];
+    const act = acts[Math.floor(seq / names.length) % acts.length];
+    const tm = times[Math.floor(seq / (names.length * acts.length)) % times.length];
+    return {
+      unit: isJunior ? '英文法・英作文' : '小学基礎英語',
+      akitaTag: '秋田県入試・英語表現',
+      question: isJunior
+        ? `次の日本文を英語にしなさい。\n「${n}は${tm[1]}${act[1].replace('する', 'します').replace('む', 'みます').replace('く', 'きます')}。」`
+        : `次の英語を読んで日本語の意味を書きなさい。\n"${n} ${act[0]} ${tm[0]}."`,
+      hint: '主語＋動詞＋時の表現の語順に注意しよう。',
+      answer: isJunior ? `${n} ${act[0]} ${tm[0]}.` : `${n}は${tm[1]}${act[1]}。`,
+      explanation: '主語が三人称単数のときは動詞の語尾に s / es をつけます。',
+      estimatedMinutes: 6,
+    };
+  }
+  if (subj === '理科') {
+    if (isJunior) {
+      const r = rand(2, 15);
+      const iVal = (rand(3, 25) / 10).toFixed(1);
+      const v = Number((r * Number(iVal)).toFixed(1));
+      return {
+        unit: '電流とオームの法則',
+        akitaTag: '秋田県入試・理科計算',
+        question: `${r}Ωの抵抗に ${iVal}A の電流を流したとき、かかる電圧は何Vですか。`,
+        hint: '電圧(V) ＝ 抵抗(Ω) × 電流(A)',
+        answer: `${v}V`,
+        explanation: `${r} × ${iVal} = ${v}V。単位のVを忘れずに書こう。`,
+        estimatedMinutes: 6,
+      };
+    }
+    const topics = [
+      ['水溶液の性質', '青色リトマス紙を赤色に変える水溶液の性質は何ですか。', '酸性', '「酸＝赤」と覚えよう。'],
+      ['ふりこのきまり', 'ふりこが1往復する時間を長くするには、ふりこの長さをどう変えればよいですか。', '長くする。', '長さが長いほどゆっくり動くよ。'],
+      ['植物の光合成', '植物の葉に日光が当たると作られる栄養分は何ですか。', 'デンプン', 'ヨウ素液が青紫色に変わるよ。'],
+      ['てこのはたらき', 'てこが水平につり合うとき、右と左で等しくなるのは「うでの長さ×何」ですか。', 'おもりの重さ', '距離と重さのかけ算だよ。'],
+    ];
+    const t = topics[seq % topics.length];
+    return {
+      unit: t[0],
+      akitaTag: '秋田県入試・実験観察基礎',
+      question: `${t[1]}（演習${seq + 1}）`,
+      hint: t[3],
+      answer: t[2],
+      explanation: '実験の条件と結果をセットで押さえましょう。',
+      estimatedMinutes: 5,
+    };
+  }
+  if (subj === '社会') {
+    const qs = [
+      ['秋田県・東北地理', '秋田県で米づくりがさかんな理由を「雪どけ水」と「平野」を使って1文で書きなさい。', '雪どけ水など豊かな水に恵まれ、広い平野があるから。', '自然環境と農業のつながりを考えよう。'],
+      ['公民・日本国憲法', '日本国憲法の三大原則をすべて漢字で書きなさい。', '国民主権・基本的人権の尊重・平和主義', '漢字の書き間違いに注意。'],
+      ['秋田県・自然遺産', '秋田県と青森県にまたがる世界自然遺産の名前を書きなさい。', '白神山地', 'ブナの原生林が広がる山地だよ。'],
+      ['公民・三権分立', '日本の政治で、法律をつくる「国会」が担当する権力を何といいますか。', '立法権', '行政権・司法権と区別しよう。'],
+      ['地理・日本の地形', '東北地方を南北に縦断する、日本最長の山脈の名前を書きなさい。', '奥羽山脈', '秋田県と岩手県の境にあるよ。'],
+    ];
+    const q = qs[seq % qs.length];
+    return {
+      unit: q[0],
+      akitaTag: '秋田県入試・資料と記述',
+      question: `${q[1]}（確認${seq + 1}）`,
+      hint: q[3],
+      answer: q[2],
+      explanation: '用語と理由をセットで覚えておくと入試の記述問題で得点できます。',
+      estimatedMinutes: 6,
+    };
+  }
+  const a = rand(12, 88);
+  const b = rand(3, 19);
+  const c = rand(10, 60);
+  return {
+    unit: '四則混合計算',
+    akitaTag: '秋田県入試・計算基盤',
+    question: `次の計算をしなさい。\n${a} × ${b} − ${c}`,
+    hint: 'かけ算を先に計算しよう。',
+    answer: `${a * b - c}`,
+    explanation: `${a} × ${b} = ${a * b}、そこから ${c} をひいて ${a * b - c} です。`,
+    estimatedMinutes: 5,
+  };
+}
+
+export function generateProblemsFromTemplates({
+  grade,
+  difficulty,
+  subjects,
+  count,
+  subjectBalance = 'even',
+  mathStyle = 'balanced',
+}) {
   const clampedCount = Math.min(Math.max(count, 1), 1000);
   const problems = [];
   const usedKeys = new Set();
+  const schedule = buildSubjectSchedule(subjects, clampedCount, subjectBalance);
 
   // 対象学年と隣接学年のテンプレート収集
   const gradeIdx = ALL_GRADES.indexOf(grade);
@@ -617,70 +763,59 @@ export function generateProblemsFromTemplates({ grade, difficulty, subjects, cou
     if (!nearbyDiffs.includes(d)) nearbyDiffs.push(d);
   }
 
-  let attempt = 0;
-  const maxAttempts = clampedCount * 5;
-
-  while (problems.length < clampedCount && attempt < maxAttempts) {
-    attempt++;
-    const subj = subjects[problems.length % subjects.length];
+  for (let slotIdx = 0; slotIdx < clampedCount; slotIdx++) {
+    const subj = schedule[slotIdx];
     const templateBank = TEMPLATE_MAP[subj];
-    if (!templateBank) continue;
 
     const poolTemplates = [];
-    for (const g of nearbyGrades) {
-      for (const d of nearbyDiffs) {
-        if (templateBank[g]?.[d]) {
-          poolTemplates.push(...templateBank[g][d]);
-        } else if (Array.isArray(templateBank[g])) {
-          poolTemplates.push(...templateBank[g]);
+    if (templateBank) {
+      for (const g of nearbyGrades) {
+        const diffOrder =
+          subj === '算数・数学' && mathStyle === 'word_focus'
+            ? ['応用', '標準', '基礎']
+            : subj === '算数・数学' && mathStyle === 'calc_focus'
+            ? ['基礎', '標準', '応用']
+            : nearbyDiffs;
+        for (const d of diffOrder) {
+          if (templateBank[g]?.[d]) {
+            poolTemplates.push(...templateBank[g][d]);
+          } else if (Array.isArray(templateBank[g])) {
+            poolTemplates.push(...templateBank[g]);
+          }
         }
       }
     }
-    if (poolTemplates.length === 0) continue;
 
-    const tmpl = poolTemplates[rand(0, poolTemplates.length - 1)];
-    const prob = typeof tmpl === 'function' ? tmpl() : { ...tmpl };
-
-    // 厳密に重複を避け、同じ問題文は絶対に出さない（最大試行時は動的算数・計算系にフォールバックして重複ゼロ維持）
-    const key = `${subj}-${prob.question}`;
-    if (usedKeys.has(key)) {
-      if (attempt < clampedCount * 4) continue;
-      // 固定テンプレートを使い切った場合は動的ランダム生成で重複を回避
-      const a = rand(12, 88);
-      const b = rand(3, 19);
-      const dynQ = `【発展計算】${a} × ${b} − ${rand(10, 60)} を計算しなさい。`;
-      if (usedKeys.has(dynQ)) continue;
-      usedKeys.add(dynQ);
-      const c = rand(10, 60);
-      problems.push({
-        id: `gen-${problems.length + 1}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        subject: '算数・数学',
-        grade,
-        difficulty,
-        unit: '四則混合計算（重複防止演習）',
-        akitaTag: '秋田県入試・計算基盤',
-        question: `次の計算をしなさい。\n${a} × ${b} − ${c}`,
-        hint: 'かけ算を先に計算しよう。',
-        answer: `${a * b - c}`,
-        explanation: `${a} × ${b} = ${a * b}、そこから ${c} をひいて ${a * b - c} です。`,
-        estimatedMinutes: 5,
-      });
-      continue;
+    let pickedProb = null;
+    for (let tries = 0; tries < 14 && poolTemplates.length > 0; tries++) {
+      const tmpl = poolTemplates[rand(0, poolTemplates.length - 1)];
+      const candidate = typeof tmpl === 'function' ? tmpl() : { ...tmpl };
+      const key = `${subj}-${candidate.question}`;
+      if (!usedKeys.has(key)) {
+        usedKeys.add(key);
+        pickedProb = candidate;
+        break;
+      }
     }
-    usedKeys.add(key);
+
+    if (!pickedProb) {
+      // 重複回避時も必ず同じ教科（subj）のまま動的生成（算数へ偏らせない！）
+      pickedProb = buildDynamicFallbackBySubject(subj, grade, difficulty, slotIdx);
+      usedKeys.add(`${subj}-${pickedProb.question}`);
+    }
 
     problems.push({
       id: `gen-${problems.length + 1}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       subject: subj,
       grade,
       difficulty,
-      unit: prob.unit,
-      akitaTag: prob.akitaTag || '秋田県入試基礎・応用',
-      question: prob.question,
-      hint: prob.hint || '',
-      answer: prob.answer,
-      explanation: prob.explanation || `秋田県高校入試に向けた${subj}の基礎力を養います。`,
-      estimatedMinutes: prob.estimatedMinutes || 6,
+      unit: pickedProb.unit,
+      akitaTag: pickedProb.akitaTag || '秋田県入試基礎・応用',
+      question: pickedProb.question,
+      hint: pickedProb.hint || '',
+      answer: pickedProb.answer,
+      explanation: pickedProb.explanation || `秋田県高校入試に向けた${subj}の基礎力を養います。`,
+      estimatedMinutes: pickedProb.estimatedMinutes || 6,
     });
   }
 

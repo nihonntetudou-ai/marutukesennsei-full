@@ -107,6 +107,9 @@ export interface SchoolNote {
   aiSummary: string;
 }
 
+export type SubjectBalanceMode = 'even' | 'math_focus' | 'language_focus' | 'sci_soc_focus';
+export type MathStyleMode = 'balanced' | 'calc_focus' | 'word_focus';
+
 export interface StudySettings {
   studentName: string;
   grade: GradeLevel;
@@ -115,6 +118,8 @@ export interface StudySettings {
   dailyProblemCount: number;
   includeElementaryEnglish: boolean;
   subjects: Subject[];
+  subjectBalance?: SubjectBalanceMode;
+  mathStyle?: MathStyleMode;
   reminderEnabled: boolean;
   reminderTime: string;
   geminiApiKey: string;

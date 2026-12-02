@@ -52,11 +52,20 @@ export function generateLocalProblems(
   grade: GradeLevel,
   difficulty: Difficulty,
   subjects: Subject[],
-  count: number
+  count: number,
+  subjectBalance: StudySettings['subjectBalance'] = 'even',
+  mathStyle: StudySettings['mathStyle'] = 'balanced'
 ): ProblemItem[] {
   const clamped = Math.min(1000, Math.max(1, count));
   const list: ProblemItem[] = [];
-  const activeSubjects: Subject[] = subjects.length > 0 ? subjects : ['算数・数学', '国語'];
+  const baseSubjects: Subject[] = subjects.length > 0 ? subjects : ['国語', '算数・数学', '英語', '理科', '社会'];
+  const activeSubjects: Subject[] = [];
+  for (const s of baseSubjects) {
+    activeSubjects.push(s);
+    if (subjectBalance === 'math_focus' && s === '算数・数学') activeSubjects.push(s);
+    if (subjectBalance === 'language_focus' && (s === '国語' || s === '英語')) activeSubjects.push(s);
+    if (subjectBalance === 'sci_soc_focus' && (s === '理科' || s === '社会')) activeSubjects.push(s);
+  }
   const isJunior = ['中1', '中2', '中3'].includes(grade);
 
   const usedQuestions = new Set<string>();
@@ -73,7 +82,7 @@ export function generateLocalProblems(
 
     if (subj === '算数・数学') {
       if (!isJunior) {
-        const mode = i % 3;
+        const mode = mathStyle === 'calc_focus' ? 0 : mathStyle === 'word_focus' ? 1 : i % 3;
         const a = rand(12, 96);
         const b = rand(3, 18);
         if (mode === 0) {
@@ -256,7 +265,9 @@ export function buildLocalWeek(settings: StudySettings): DailyPrint[] {
     settings.grade,
     settings.difficulty,
     activeSubjects,
-    Math.min(1000, countPerDay * 7)
+    Math.min(1000, countPerDay * 7),
+    settings.subjectBalance || 'even',
+    settings.mathStyle || 'balanced'
   );
 
   const today = new Date();

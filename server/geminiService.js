@@ -141,6 +141,8 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
 - 1日あたりの問題数: ${settings.dailyProblemCount}問
 - 1日の目標時間: ${settings.dailyTargetMinutes}分
 - 対象教科: ${activeSubjects.join('、')}
+- 教科バランス方針: ${settings.subjectBalance === 'math_focus' ? '算数・数学をやや多め、他教科もバランス良く' : settings.subjectBalance === 'language_focus' ? '国語・英語をやや多め、他教科もバランス良く' : settings.subjectBalance === 'sci_soc_focus' ? '理科・社会をやや多め、他教科もバランス良く' : '全対象教科を厳密に均等配分（例：5教科5問なら各教科1問ずつ）'}
+- 算数・数学の出題比率: ${settings.mathStyle === 'calc_focus' ? '計算問題中心' : settings.mathStyle === 'word_focus' ? '文章題・図形・応用中心' : '計算と文章題を半々でバランス良く'}
 - 小学生向け基礎英語: ${settings.includeElementaryEnglish ? '含める' : '含めない'}
 
 【学校の最新進捗（ノート・プリント共有）】
@@ -243,6 +245,8 @@ ${wrongSummary || '特になし'}
         subjects: settings.subjects,
         dailyProblemCount: settings.dailyProblemCount,
         includeElementaryEnglish: settings.includeElementaryEnglish,
+        subjectBalance: settings.subjectBalance || 'even',
+        mathStyle: settings.mathStyle || 'balanced',
         schoolNotes,
         wrongBank,
       }),
