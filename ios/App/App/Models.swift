@@ -256,3 +256,30 @@ struct ChatMessageItem: Identifiable, Equatable {
     let isUser: Bool
     let text: String
 }
+
+enum ConfidenceLevel: String, Codable, CaseIterable, Identifiable {
+    case confident = "わかってる！"
+    case unsure = "ちょっと不安"
+    case unknown = "わからない"
+    var id: String { rawValue }
+}
+
+struct StepFeedbackItem: Identifiable, Equatable {
+    let id = UUID()
+    let lineNumber: Int
+    let line: String
+    let ok: Bool
+    let comment: String
+}
+
+struct StepTestResultItem: Identifiable, Equatable {
+    var id: String { problemId }
+    let problemId: String
+    let mark: MarkStatus
+    let studentAnswerRead: String
+    let stepsAnalyzed: [StepFeedbackItem]
+    let mistakeTag: MistakeTag?
+    let redPenTip: String
+    let reason: String
+    let understandingDiagnosis: String
+}

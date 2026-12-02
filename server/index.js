@@ -12,8 +12,10 @@ import {
   generatePersonalizedAdvice,
   generateSimilarProblems,
   generateWeeklyPrints,
+  gradeStepByStepTest,
   gradeUploadedPrint,
 } from './geminiService.js';
+import { generateProblemsFromTemplates } from './problemGenerator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -859,6 +861,118 @@ app.post('/api/family/cheer', (req, res) => {
   store.workspaces[user.linkedStudentId].guardianCheerMessage = message;
   saveStore(store);
   res.json({ ok: true, message });
+});
+
+// ================= 理解度チェックテスト & 途中式ステップ判定 API =================
+
+app.post('/api/understanding-test/create', (req, res) => {
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
+  const { subject, count } = req.body || {};
+  const maxAllowed = isProActive(req, user) ? 20 : 5;
+  const targetCount = Math.min(maxAllowed, Math.max(1, Number(count) || 5));
+
+  const targetSubjects =
+    subject && subject !== '全教科'
+      ? [subject]
+      : db.settings.subjects?.length
+      ? db.settings.subjects
+      : ['算数・数学', '国語', '英語', '理科', '社会'];
+
+  // 未解決のまちがい集から優先的に出題し、不足分をテンプレートから生成
+  const weakProblems = (db.wrongBank || [])
+    .filter((w) => !w.resolved && targetSubjects.includes(w.problem.subject))
+    .slice(0, Math.min(2, targetCount))
+    .map((w, idx) => ({
+      ...w.problem,
+      id: `utest-weak-${Date.now()}-${idx}`,
+      unit: `【弱点チェック】${w.problem.unit}`,
+    }));
+
+  const remain = targetCount - weakProblems.length;
+  const generated =
+    remain > 0
+      ? generateProblemsFromTemplates({
+          grade: db.settings.grade,
+          difficulty: db.settings.difficulty,
+          subjects: targetSubjects,
+          count: remain,
+        })
+      : [];
+
+  res.json({
+    testId: `utest-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    problems: [...weakProblems, ...generated].slice(0, targetCount),
+  });
+});
+
+app.post('/api/understanding-test/grade', async (req, res) => {
+  const store = loadStore();
+  const { db } = resolveUser(req, store);
+  const { items } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: '採点するテスト問題がありません' });
+  }
+
+  const graded = await gradeStepByStepTest({ items, settings: db.settings });
+  const wrongTips = [];
+
+  for (const r of graded.results) {
+    if (r.mark !== '○') {
+      const src = items.find((i) => i.problem.id === r.problemId);
+      if (!src) continue;
+      wrongTips.push(`【${src.problem.unit}】${r.redPenTip}`);
+      db.wrongBank.unshift({
+        id: `wrong-utest-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        problem: src.problem,
+        originalPrintId: `utest-${Date.now()}`,
+        originalDate: new Date().toISOString().slice(0, 10),
+        createdAt: new Date().toISOString(),
+        mark: r.mark,
+        reason: `${r.understandingDiagnosis} ${r.reason}`,
+        isHandwritingIssue: false,
+        mistakeTag: r.mistakeTag || '計算ミス',
+        redPenTip: r.redPenTip,
+        reviewedCount: 0,
+        resolved: false,
+      });
+    }
+  }
+
+  // テスト結果も勉強法・ノートへ自動保存
+  const okCount = graded.results.filter((r) => r.mark === '○').length;
+  const acc = Math.round((okCount / graded.results.length) * 100);
+  db.schoolNotes.unshift({
+    id: `utest-note-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    subject: items[0]?.problem?.subject || '算数・数学',
+    title: `【理解度テスト結果】正答率${acc}%（${okCount}/${graded.results.length}問）`,
+    memo:
+      wrongTips.length > 0
+        ? wrongTips.slice(0, 4).join(' ／ ')
+        : '途中式・答えともにすべて正解！よく理解できています！',
+    extractedTopics: [db.settings.grade, '理解度テスト', '途中式診断'],
+    aiSummary:
+      wrongTips.length > 0
+        ? `途中式チェックで ${wrongTips.length} 問のつまずき箇所を特定し、まちがい集と勉強法に保存しました。`
+        : '全問クリア！自信を持って次の単元へ進みましょう。',
+  });
+
+  db.lastAdvice = await generatePersonalizedAdvice({
+    settings: db.settings,
+    wrongBank: db.wrongBank,
+    schoolNotes: db.schoolNotes,
+  });
+
+  saveStore(store);
+  res.json({
+    source: graded.source,
+    results: graded.results,
+    wrongBank: db.wrongBank,
+    schoolNotes: db.schoolNotes,
+    lastAdvice: db.lastAdvice,
+  });
 });
 
 const distDir = path.join(ROOT_DIR, 'dist');

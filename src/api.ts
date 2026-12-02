@@ -6,6 +6,7 @@ import {
   BillingCycle,
   DailyPrint,
   MarkStatus,
+  MistakeTag,
   MonthlyReportData,
   PlanId,
   ProblemItem,
@@ -466,4 +467,62 @@ export async function sendGuardianCheer(message: string): Promise<void> {
     body: JSON.stringify({ message }),
   });
   if (!res.ok) throw new Error('応援メッセージの送信に失敗しました');
+}
+
+export type ConfidenceLevel = 'confident' | 'unsure' | 'unknown';
+
+export interface StepFeedbackItem {
+  lineNumber: number;
+  line: string;
+  ok: boolean;
+  comment: string;
+}
+
+export interface StepTestResultItem {
+  problemId: string;
+  mark: MarkStatus;
+  studentAnswerRead: string;
+  stepsAnalyzed: StepFeedbackItem[];
+  mistakeTag?: MistakeTag;
+  redPenTip: string;
+  reason: string;
+  understandingDiagnosis: string;
+}
+
+export async function createUnderstandingTest(payload: {
+  subject: string;
+  count: number;
+}): Promise<{ testId: string; problems: ProblemItem[] }> {
+  const res = await fastFetch(`${getBaseUrl()}/understanding-test/create`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('テスト作成に失敗しました');
+  return res.json();
+}
+
+export async function gradeUnderstandingTest(items: {
+  problem: ProblemItem;
+  steps: string;
+  studentAnswer: string;
+  confidence: ConfidenceLevel;
+}[]): Promise<{
+  source: string;
+  results: StepTestResultItem[];
+  wrongBank: AppState['wrongBank'];
+  schoolNotes: AppState['schoolNotes'];
+  lastAdvice?: AppState['lastAdvice'];
+}> {
+  const res = await fastFetch(
+    `${getBaseUrl()}/understanding-test/grade`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ items }),
+    },
+    10000
+  );
+  if (!res.ok) throw new Error('テスト採点に失敗しました');
+  return res.json();
 }

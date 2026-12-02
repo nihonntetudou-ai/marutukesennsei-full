@@ -12,6 +12,7 @@ import {
   User,
   Crown,
   Smartphone,
+  ClipboardCheck,
 } from 'lucide-react';
 import {
   createSchoolNote,
@@ -36,10 +37,11 @@ import { SettingsTab } from './components/SettingsTab';
 import { TeacherChatModal } from './components/TeacherChatModal';
 import { SimilarProblemModal } from './components/SimilarProblemModal';
 import { AccountPlanModal } from './components/AccountPlanModal';
+import { UnderstandingTestTab } from './components/UnderstandingTestTab';
 import { detectAppEnvironment, getEffectiveAccess } from './plans';
 import { getInitialLocalState } from './localEngine';
 
-type TabKey = 'prints' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
+type TabKey = 'prints' | 'understanding' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
 
 export function App() {
   // ローカルキャッシュから0秒で即時描画し、バックグラウンドでサーバー同期
@@ -233,6 +235,7 @@ export function App() {
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'prints', label: '毎日プリント', icon: <FileText className="w-4 h-4" /> },
+    { key: 'understanding', label: '理解度テスト', icon: <ClipboardCheck className="w-4 h-4" /> },
     {
       key: 'wrong',
       label: 'まちがい集',
@@ -441,6 +444,26 @@ export function App() {
           />
         )}
 
+        {activeTab === 'understanding' && (
+          <UnderstandingTestTab
+            grade={state.settings.grade}
+            difficulty={state.settings.difficulty}
+            onSyncedResult={({ wrongBank, schoolNotes, lastAdvice }) =>
+              setState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      wrongBank,
+                      schoolNotes,
+                      lastAdvice: lastAdvice !== undefined ? lastAdvice : prev.lastAdvice,
+                    }
+                  : prev
+              )
+            }
+            onNotify={showToast}
+          />
+        )}
+
         {activeTab === 'wrong' && (
           <WrongBookTab
             wrongBank={state.wrongBank}
@@ -582,7 +605,7 @@ export function App() {
 
       {/* モバイル用ボトムナビゲーション */}
       <nav className="no-print liquid-bottom-dock md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-6">
+        <div className="grid grid-cols-7">
           {tabs.map((t) => {
             const active = activeTab === t.key;
             return (

@@ -897,3 +897,200 @@ export async function buildMonthlyReport({ db, targetMonth }) {
     teacher_comment: teacherComment,
   };
 }
+
+// =====================================================================
+// 途中式ステップ診断＆理解度チェックテスト採点エンジン
+// =====================================================================
+
+function normalizeExpr(raw) {
+  return String(raw || '')
+    .replace(/[＋]/g, '+')
+    .replace(/[－−ー]/g, '-')
+    .replace(/[×✕*]/g, '*')
+    .replace(/[÷／]/g, '/')
+    .replace(/[＝]/g, '=')
+    .replace(/[（]/g, '(')
+    .replace(/[）]/g, ')')
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[ａ-ｚＡ-Ｚ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .trim();
+}
+
+function safeEvalArithmetic(expr) {
+  const clean = normalizeExpr(expr).replace(/\s+/g, '');
+  if (!clean || !/^[0-9+\-*/().]+$/.test(clean)) return null;
+  try {
+    // 安全な数値四則演算のみを評価（数字・演算子・括弧以外を完全拒否済み）
+    const val = Function(`"use strict"; return (${clean});`)();
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractPrimaryNumber(text) {
+  const m = normalizeExpr(text).match(/-?\d+(?:\.\d+)?/);
+  return m ? Number(m[0]) : null;
+}
+
+function analyzeStepsLocally(problem, stepsText, studentAnswer, confidence) {
+  const normAns = normalizeExpr(studentAnswer).replace(/\s+/g, '');
+  const normExpected = normalizeExpr(problem.answer).replace(/\s+/g, '');
+  const lines = String(stepsText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const stepFeedbacks = [];
+  let firstErrorLine = null;
+
+  // 1行ずつ途中式をチェック
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const line = normalizeExpr(rawLine);
+    let ok = true;
+    let comment = 'この行の式はOK！';
+
+    if (line.includes('=')) {
+      const parts = line.split('=');
+      if (parts.length === 2) {
+        const lhsVal = safeEvalArithmetic(parts[0]);
+        const rhsVal = safeEvalArithmetic(parts[1]);
+        if (lhsVal !== null && rhsVal !== null) {
+          if (Math.abs(lhsVal - rhsVal) > 0.001) {
+            ok = false;
+            const fixed = Number.isInteger(lhsVal) ? String(lhsVal) : Number(lhsVal.toFixed(2)).toString();
+            comment = `${i + 1}行目の計算が間違っています（${parts[0].trim()} = ${fixed} が正しいよ）`;
+          }
+        } else if (i > 0 && /x/i.test(line)) {
+          // 一次方程式の移項ミス検出（例: ax - b = c → ax = c - b）
+          const prevLine = normalizeExpr(lines[i - 1]);
+          const prevEq = prevLine.match(/^(-?\d*)x\s*([+-])\s*(\d+)\s*=\s*(-?\d+)$/i);
+          const curEq = line.match(/^(-?\d*)x\s*=\s*(-?\d+)\s*([+-])\s*(\d+)$/i);
+          if (prevEq && curEq && prevEq[3] === curEq[4] && prevEq[2] === curEq[3]) {
+            ok = false;
+            const correctSign = prevEq[2] === '+' ? '-' : '+';
+            comment = `${i + 1}行目で移項の符号ミス！「${prevEq[2]}${prevEq[3]}」を右辺に移すと「${correctSign}${prevEq[3]}」になります`;
+          }
+        }
+      }
+    }
+
+    if (!ok && firstErrorLine === null) {
+      firstErrorLine = { lineNumber: i + 1, line: rawLine, comment };
+    }
+    stepFeedbacks.push({ lineNumber: i + 1, line: rawLine, ok, comment });
+  }
+
+  // 最終解答の一致判定
+  const expectedNum = extractPrimaryNumber(problem.answer);
+  const studentNum = extractPrimaryNumber(studentAnswer);
+  const isExactTextMatch =
+    normAns.length > 0 &&
+    (normExpected.includes(normAns) || normAns.includes(normExpected.split('（')[0]));
+  const isNumMatch =
+    expectedNum !== null && studentNum !== null && Math.abs(expectedNum - studentNum) < 0.001;
+  const needsUnit = /(円|cm|km|分|V|A|g|%|度|°)/.test(problem.answer);
+  const hasUnit = /(円|cm|km|分|V|A|g|%|度|°)/.test(studentAnswer || '');
+
+  let mark = '×';
+  let mistakeTag = '知識・理解不足';
+  let redPenTip = '';
+  let reason = '';
+
+  if (normAns.length === 0) {
+    mark = '×';
+    mistakeTag = '知識・理解不足';
+    redPenTip = '答えが未入力です。ヒントを見て立式してみよう！';
+    reason = `正解は「${problem.answer}」です。${problem.hint || problem.explanation}`;
+  } else if (firstErrorLine) {
+    mark = isNumMatch || isExactTextMatch ? '△' : '×';
+    mistakeTag = '計算ミス';
+    redPenTip = `${firstErrorLine.lineNumber}行目の式が間違っています！`;
+    reason = `${firstErrorLine.comment}。正しい答えは「${problem.answer}」です。`;
+  } else if (isExactTextMatch || (isNumMatch && (!needsUnit || hasUnit))) {
+    mark = '○';
+    mistakeTag = undefined;
+    redPenTip = lines.length > 0 ? '途中式も答えもバッチリ正解！' : '正解！次は途中式も書いて確認しよう';
+    reason = `「${problem.unit}」しっかり解けています！`;
+  } else if (isNumMatch && needsUnit && !hasUnit) {
+    mark = '△';
+    mistakeTag = '単位・ケアレスミス';
+    redPenTip = '計算は正解！単位の書き忘れで惜しい△！';
+    reason = `数値は合っていますが単位が抜けています。正しくは「${problem.answer}」です。`;
+  } else {
+    mark = '×';
+    mistakeTag = lines.length > 0 ? '計算ミス' : '知識・理解不足';
+    redPenTip = lines.length > 0 ? '式の組み立て・最終計算を見直そう！' : '途中式を書いてどこで間違えたか確認しよう！';
+    reason = `あなたの答え「${studentAnswer}」は不正解です。正解は「${problem.answer}」。${problem.explanation}`;
+  }
+
+  // 自己理解度（わかってる / 不安 / わからない）とのギャップ診断
+  let understandingDiagnosis = '';
+  if (confidence === 'confident' && mark === '○') {
+    understandingDiagnosis = '【完全理解】自信どおり正確に解けました！';
+  } else if (confidence === 'confident' && mark !== '○') {
+    understandingDiagnosis = '【要注意・わかったつもり】自信がありましたが式・答えにミスあり！必ず復習しよう。';
+  } else if (confidence !== 'confident' && mark === '○') {
+    understandingDiagnosis = '【実力あり！】不安でしたが正解できています。自信を持ってOK！';
+  } else {
+    understandingDiagnosis = '【伸びしろ発見】苦手な箇所が明確になりました。まちがい集とノートに自動保存しました！';
+  }
+
+  return {
+    problemId: problem.id,
+    mark,
+    studentAnswerRead: studentAnswer || '（未記入）',
+    stepsAnalyzed: stepFeedbacks,
+    mistakeTag,
+    redPenTip,
+    reason,
+    understandingDiagnosis,
+  };
+}
+
+export async function gradeStepByStepTest({ items, settings }) {
+  const apiKey = settings?.geminiApiKey || process.env.GEMINI_API_KEY;
+  const localResults = items.map((it) =>
+    analyzeStepsLocally(it.problem, it.steps, it.studentAnswer, it.confidence)
+  );
+
+  if (apiKey) {
+    try {
+      const payloadText = items
+        .map(
+          (it, idx) =>
+            `Q${idx + 1} (id:${it.problem.id}) [${it.problem.subject}/${it.problem.unit}] 問題:${it.problem.question} ／ 正解:${it.problem.answer} ／ 自己評価:${it.confidence} ／ 生徒の途中式:\n${it.steps || '(未記入)'}\n生徒の答え:${it.studentAnswer || '(未記入)'}`
+        )
+        .join('\n---\n');
+
+      const prompt = `あなたは「丸つけ先生」です。生徒が書いた【途中式】を1行ずつ確認し、どの行の式が間違っているか具体的に赤ペン指摘してください。
+${payloadText}
+JSON配列形式で返してください:
+[{"problemId":"id","mark":"○|△|×","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘（何行目がどう違うか）","reason":"具体的な解説","understandingDiagnosis":"自己評価と結果を踏まえた一言","stepsAnalyzed":[{"lineNumber":1,"line":"式の文字列","ok":true,"comment":"行ごとの判定"}]}]`;
+
+      const aiRes = await callGemini(apiKey, [{ text: prompt }], true, true);
+      if (Array.isArray(aiRes) && aiRes.length > 0) {
+        const merged = items.map((it, idx) => {
+          const hit = aiRes.find((r) => r.problemId === it.problem.id) || aiRes[idx];
+          if (!hit) return localResults[idx];
+          return {
+            ...localResults[idx],
+            ...hit,
+            problemId: it.problem.id,
+            studentAnswerRead: it.studentAnswer || '（未記入）',
+            stepsAnalyzed:
+              Array.isArray(hit.stepsAnalyzed) && hit.stepsAnalyzed.length > 0
+                ? hit.stepsAnalyzed
+                : localResults[idx].stepsAnalyzed,
+          };
+        });
+        return { source: 'gemini', results: merged };
+      }
+    } catch (err) {
+      console.warn('Gemini step grading fallback:', err.message);
+    }
+  }
+
+  return { source: 'local', results: localResults };
+}

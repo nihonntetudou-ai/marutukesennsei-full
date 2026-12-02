@@ -52,6 +52,7 @@ struct PrintsTabView: View {
     @State private var chatTip: String?
     @State private var similarTarget: ProblemItem?
     @State private var showPlanSheet: Bool = false
+    @State private var showUnderstandingTest: Bool = false
     @State private var displayLimit: Int = 30
     @State private var studySeconds: Int = 0
     @State private var timerRunning: Bool = false
@@ -119,6 +120,10 @@ struct PrintsTabView: View {
             }
             .sheet(isPresented: $showPlanSheet) {
                 ApplePayPlanSheet()
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showUnderstandingTest) {
+                UnderstandingTestSheet()
                     .environmentObject(store)
             }
             .onChange(of: selectedDayIndex) { _, _ in
@@ -274,6 +279,20 @@ struct PrintsTabView: View {
                         .officialGlassCard(cornerRadius: 14)
                 }
                 .foregroundStyle(.primary)
+            }
+
+            Button {
+                showUnderstandingTest = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checklist.checked")
+                    Text("「自分はわかってる？」理解度テスト＆途中式チェック")
+                }
+                .font(.caption.bold())
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .foregroundStyle(.white)
             }
 
             HStack(spacing: 8) {
@@ -1056,5 +1075,255 @@ struct SimilarProblemsSheet: View {
                 items = store.generateSimilar(for: baseProblem)
             }
         }
+    }
+}
+
+// MARK: - 「自分はわかってる？」理解度チェックテスト＆途中式ステップ診断シート
+struct UnderstandingTestSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedSubject: Subject? = .math
+    @State private var questionCount: Int = 5
+    @State private var problems: [ProblemItem] = []
+    @State private var stepsMap: [String: String] = [:]
+    @State private var answersMap: [String: String] = [:]
+    @State private var confidenceMap: [String: ConfidenceLevel] = [:]
+    @State private var results: [StepTestResultItem]?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NotebookBackdropView()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("途中式を1行ずつ見て、どこが間違っているか赤ペン診断します。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    subjectChip(title: "全教科", subj: nil)
+                                    ForEach(Subject.allCases) { s in
+                                        subjectChip(title: s.rawValue, subj: s)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Picker("問数", selection: $questionCount) {
+                                    Text("3問").tag(3)
+                                    Text("5問").tag(5)
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 130)
+
+                                Button {
+                                    rebuildTest()
+                                } label: {
+                                    Label("テストを作成", systemImage: "arrow.clockwise")
+                                        .font(.caption.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(Color.redPen, in: RoundedRectangle(cornerRadius: 12))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .officialGlassCard(cornerRadius: 16)
+
+                        if let resList = results {
+                            let ok = resList.filter { $0.mark == .circle }.count
+                            let acc = resList.isEmpty ? 0 : Int(round(Double(ok) / Double(resList.count) * 100))
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("理解度テスト結果：\(ok) / \(resList.count) 問正解（\(acc)%）")
+                                        .font(.subheadline.weight(.black))
+                                        .foregroundStyle(Color.redPen)
+                                    Text("間違いは「まちがい集」と「勉強法・ノート」に保存済み")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if acc >= 80 { HanamaruStampView() }
+                            }
+                            .padding(12)
+                            .officialGlassCard(cornerRadius: 14)
+                        }
+
+                        ForEach(Array(problems.enumerated()), id: \.element.id) { idx, prob in
+                            testProblemCard(index: idx + 1, prob: prob)
+                        }
+
+                        if !problems.isEmpty {
+                            Button {
+                                let payload = problems.map { p in
+                                    (
+                                        problem: p,
+                                        steps: stepsMap[p.id] ?? "",
+                                        answer: answersMap[p.id] ?? "",
+                                        confidence: confidenceMap[p.id] ?? .unsure
+                                    )
+                                }
+                                results = store.gradeUnderstandingTest(items: payload)
+                            } label: {
+                                Label("途中式と答えを赤ペン判定する", systemImage: "checkmark.seal.fill")
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(Color.redPen, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("理解度＆途中式テスト")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+            .onAppear {
+                if problems.isEmpty { rebuildTest() }
+            }
+        }
+    }
+
+    private func rebuildTest() {
+        results = nil
+        problems = store.generateUnderstandingTest(subject: selectedSubject, count: questionCount)
+        stepsMap = [:]
+        answersMap = [:]
+        confidenceMap = Dictionary(uniqueKeysWithValues: problems.map { ($0.id, .unsure) })
+    }
+
+    private func subjectChip(title: String, subj: Subject?) -> some View {
+        let active = selectedSubject == subj
+        return Button {
+            selectedSubject = subj
+        } label: {
+            Text(title)
+                .font(.caption.bold())
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(active ? Color.redPen : Color.white, in: Capsule())
+                .foregroundStyle(active ? .white : .black)
+                .overlay(Capsule().stroke(active ? Color.redPen : Color.gray.opacity(0.25), lineWidth: 1))
+        }
+    }
+
+    private func testProblemCard(index: Int, prob: ProblemItem) -> some View {
+        let conf = confidenceMap[prob.id] ?? .unsure
+        let res = results?.first(where: { $0.problemId == prob.id })
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("問\(index) [\(prob.subject.rawValue)] \(prob.unit)")
+                        .font(.caption.bold())
+                        .foregroundStyle(Color.redPen)
+                    Text(prob.question)
+                        .font(.subheadline)
+                        .foregroundStyle(.black)
+                }
+                Spacer()
+                if let r = res {
+                    RedPenMarkView(mark: r.mark, size: 34)
+                }
+            }
+
+            // 自分はわかってるか自己チェック
+            VStack(alignment: .leading, spacing: 4) {
+                Text("自分はわかってる？")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach(ConfidenceLevel.allCases) { level in
+                        let active = conf == level
+                        Button {
+                            confidenceMap[prob.id] = level
+                        } label: {
+                            Text(level.rawValue)
+                                .font(.caption2.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(active ? Color.black : Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(active ? .white : .black)
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("途中式（1行ずつ書くと何行目が違うか判定！）")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
+                TextEditor(text: Binding(
+                    get: { stepsMap[prob.id] ?? "" },
+                    set: { stepsMap[prob.id] = $0 }
+                ))
+                .font(.system(.caption, design: .monospaced))
+                .frame(height: 68)
+                .padding(6)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.35), lineWidth: 1))
+            }
+
+            TextField("最終の答えを入力（単位も書こう）", text: Binding(
+                get: { answersMap[prob.id] ?? "" },
+                set: { answersMap[prob.id] = $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            if let r = res {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(r.understandingDiagnosis)
+                        .font(.caption2.weight(.black))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.redPen, in: Capsule())
+                        .foregroundStyle(.white)
+
+                    Text("赤ペン指摘：\(r.redPenTip)")
+                        .font(.caption.bold())
+                        .foregroundStyle(Color.redPen)
+
+                    Text(r.reason)
+                        .font(.caption2)
+
+                    ForEach(r.stepsAnalyzed) { st in
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: st.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                                .foregroundStyle(st.ok ? .green : Color.redPen)
+                                .font(.caption)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(st.lineNumber)行目: \(st.line)")
+                                    .font(.caption2.monospaced().bold())
+                                Text(st.comment)
+                                    .font(.caption2)
+                                    .foregroundStyle(st.ok ? .secondary : Color.redPen)
+                            }
+                        }
+                        .padding(6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(st.ok ? Color.green.opacity(0.08) : Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    Text("【正解】\(prob.answer)")
+                        .font(.caption2.bold())
+                }
+                .padding(10)
+                .background(Color.redPen.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(14)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.1), lineWidth: 1))
     }
 }

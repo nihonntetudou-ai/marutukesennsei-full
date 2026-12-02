@@ -993,6 +993,242 @@ final class AppStore: ObservableObject {
         showToast("応援メッセージを送りました！")
     }
 
+    // MARK: - 理解度チェックテスト & 途中式ステップ診断エンジン
+
+    func generateUnderstandingTest(subject: Subject?, count: Int) -> [ProblemItem] {
+        let clamped = min(currentUser.hasActivePro ? 20 : 5, max(1, count))
+        let targetSubjs: [Subject] = subject.map { [$0] } ?? (settings.subjects.isEmpty ? Subject.allCases : settings.subjects)
+
+        var list: [ProblemItem] = []
+        for w in wrongBank where !w.resolved && targetSubjs.contains(w.problem.subject) {
+            if list.count >= min(2, clamped) { break }
+            var copy = w.problem
+            copy.id = "utest-weak-\(UUID().uuidString.prefix(6))"
+            copy.unit = "【弱点チェック】\(w.problem.unit)"
+            list.append(copy)
+        }
+        let remain = clamped - list.count
+        if remain > 0 {
+            list.append(contentsOf: Self.generateProblems(grade: settings.grade, difficulty: settings.difficulty, subjects: targetSubjs, count: remain))
+        }
+        return Array(list.prefix(clamped))
+    }
+
+    func gradeUnderstandingTest(
+        items: [(problem: ProblemItem, steps: String, answer: String, confidence: ConfidenceLevel)]
+    ) -> [StepTestResultItem] {
+        var results: [StepTestResultItem] = []
+        var wrongTips: [String] = []
+
+        for item in items {
+            let r = Self.analyzeSingleStepSolution(
+                problem: item.problem,
+                stepsText: item.steps,
+                studentAnswer: item.answer,
+                confidence: item.confidence
+            )
+            results.append(r)
+
+            if r.mark != .circle {
+                wrongTips.append("【\(item.problem.unit)】\(r.redPenTip)")
+                wrongBank.insert(WrongProblemRecord(
+                    id: UUID().uuidString,
+                    problem: item.problem,
+                    originalPrintId: "utest-\(Int(Date().timeIntervalSince1970))",
+                    createdAt: Date(),
+                    mark: r.mark,
+                    reason: "\(r.understandingDiagnosis) \(r.reason)",
+                    mistakeTag: r.mistakeTag ?? .calculation,
+                    redPenTip: r.redPenTip,
+                    reviewedCount: 0,
+                    resolved: false
+                ), at: 0)
+            }
+        }
+
+        let okCount = results.filter { $0.mark == .circle }.count
+        let acc = results.isEmpty ? 0 : Int(round(Double(okCount) / Double(results.count) * 100))
+        schoolNotes.insert(SchoolNote(
+            id: "utest-note-\(UUID().uuidString.prefix(6))",
+            createdAt: Date(),
+            subject: items.first?.problem.subject ?? .math,
+            title: "【理解度テスト結果】正答率\(acc)%（\(okCount)/\(results.count)問）",
+            memo: wrongTips.isEmpty ? "途中式・答えともに全問正解！バッチリ理解できています！" : wrongTips.prefix(4).joined(separator: " ／ "),
+            imageJPEGData: nil,
+            extractedTopics: [settings.grade.rawValue, "理解度テスト", "途中式診断"],
+            aiSummary: wrongTips.isEmpty
+                ? "全問クリア！自信を持って次の単元へ進みましょう。"
+                : "途中式チェックで \(wrongTips.count) 問のつまずきを特定し、まちがい集とノートに保存しました。"
+        ), at: 0)
+
+        save()
+        showToast("途中式チェック完了！まちがい集とノートに保存しました")
+        return results
+    }
+
+    private static func normalizeMathText(_ raw: String) -> String {
+        var s = raw
+            .replacingOccurrences(of: "＋", with: "+")
+            .replacingOccurrences(of: "－", with: "-")
+            .replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: "×", with: "*")
+            .replacingOccurrences(of: "✕", with: "*")
+            .replacingOccurrences(of: "÷", with: "/")
+            .replacingOccurrences(of: "＝", with: "=")
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+        let fullDigits = "０１２３４５６７８９"
+        let halfDigits = "0123456789"
+        for (f, h) in zip(fullDigits, halfDigits) {
+            s = s.replacingOccurrences(of: String(f), with: String(h))
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func evalSimpleArithmetic(_ expr: String) -> Double? {
+        let clean = normalizeMathText(expr).replacingOccurrences(of: " ", with: "")
+        guard !clean.isEmpty, clean.range(of: #"^[0-9+\-*/().]+$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        // NSExpression で安全な数値四則演算を評価
+        let exp = NSExpression(format: clean)
+        if let num = exp.expressionValue(with: nil, context: nil) as? NSNumber {
+            let v = num.doubleValue
+            return v.isFinite ? v : nil
+        }
+        return nil
+    }
+
+    private static func firstNumber(in text: String) -> Double? {
+        let norm = normalizeMathText(text)
+        guard let regex = try? NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?"#),
+              let m = regex.firstMatch(in: norm, range: NSRange(location: 0, length: (norm as NSString).length))
+        else { return nil }
+        return Double((norm as NSString).substring(with: m.range))
+    }
+
+    private static func analyzeSingleStepSolution(
+        problem: ProblemItem,
+        stepsText: String,
+        studentAnswer: String,
+        confidence: ConfidenceLevel
+    ) -> StepTestResultItem {
+        let lines = stepsText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        var feedbacks: [StepFeedbackItem] = []
+        var firstErr: StepFeedbackItem?
+
+        let eqPrevRegex = try? NSRegularExpression(pattern: #"^(-?\d*)x\s*([+-])\s*(\d+)\s*=\s*(-?\d+)$"#, options: .caseInsensitive)
+        let eqCurRegex = try? NSRegularExpression(pattern: #"^(-?\d*)x\s*=\s*(-?\d+)\s*([+-])\s*(\d+)$"#, options: .caseInsensitive)
+
+        for (idx, rawLine) in lines.enumerated() {
+            let norm = normalizeMathText(rawLine)
+            var ok = true
+            var comment = "この行の式はOK！"
+
+            if norm.contains("=") {
+                let parts = norm.split(separator: "=", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    if let lv = evalSimpleArithmetic(parts[0]), let rv = evalSimpleArithmetic(parts[1]) {
+                        if abs(lv - rv) > 0.001 {
+                            ok = false
+                            let fixed = lv.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(lv)) : String(format: "%g", lv)
+                            comment = "\(idx + 1)行目の計算が間違っています（\(parts[0].trimmingCharacters(in: .whitespaces)) = \(fixed) が正しいよ）"
+                        }
+                    } else if idx > 0, let pr = eqPrevRegex, let cr = eqCurRegex {
+                        let prevNorm = normalizeMathText(lines[idx - 1])
+                        let pns = prevNorm as NSString
+                        let cns = norm as NSString
+                        if let pm = pr.firstMatch(in: prevNorm, range: NSRange(location: 0, length: pns.length)),
+                           let cm = cr.firstMatch(in: norm, range: NSRange(location: 0, length: cns.length))
+                        {
+                            let pSign = pns.substring(with: pm.range(at: 2))
+                            let pConst = pns.substring(with: pm.range(at: 3))
+                            let cSign = cns.substring(with: cm.range(at: 3))
+                            let cConst = cns.substring(with: cm.range(at: 4))
+                            if pConst == cConst && pSign == cSign {
+                                ok = false
+                                let rightSign = pSign == "+" ? "-" : "+"
+                                comment = "\(idx + 1)行目で移項の符号ミス！「\(pSign)\(pConst)」を右辺へ移すと「\(rightSign)\(pConst)」になります"
+                            }
+                        }
+                    }
+                }
+            }
+
+            let fb = StepFeedbackItem(lineNumber: idx + 1, line: rawLine, ok: ok, comment: comment)
+            if !ok && firstErr == nil { firstErr = fb }
+            feedbacks.append(fb)
+        }
+
+        let normAns = normalizeMathText(studentAnswer).replacingOccurrences(of: " ", with: "")
+        let normExp = normalizeMathText(problem.answer).replacingOccurrences(of: " ", with: "")
+        let expNum = firstNumber(in: problem.answer)
+        let stuNum = firstNumber(in: studentAnswer)
+        let exactMatch = !normAns.isEmpty && (normExp.contains(normAns) || normAns.contains(normExp))
+        let numMatch = expNum != nil && stuNum != nil && abs(expNum! - stuNum!) < 0.001
+        let needsUnit = problem.answer.range(of: #"(円|cm|km|分|V|A|g|%|度)"#, options: .regularExpression) != nil
+        let hasUnit = studentAnswer.range(of: #"(円|cm|km|分|V|A|g|%|度)"#, options: .regularExpression) != nil
+
+        let mark: MarkStatus
+        let tag: MistakeTag?
+        let tip: String
+        let reason: String
+
+        if normAns.isEmpty {
+            mark = .cross
+            tag = .knowledge
+            tip = "答えが未入力です。ヒントを見て立式してみよう！"
+            reason = "正解は「\(problem.answer)」です。\(problem.hint)"
+        } else if let err = firstErr {
+            mark = (exactMatch || numMatch) ? .triangle : .cross
+            tag = .calculation
+            tip = "\(err.lineNumber)行目の式が間違っています！"
+            reason = "\(err.comment)。正しい答えは「\(problem.answer)」です。"
+        } else if exactMatch || (numMatch && (!needsUnit || hasUnit)) {
+            mark = .circle
+            tag = nil
+            tip = lines.isEmpty ? "正解！次は途中式も書いて確認しよう" : "途中式も答えもバッチリ正解！"
+            reason = "「\(problem.unit)」しっかり解けています！"
+        } else if numMatch && needsUnit && !hasUnit {
+            mark = .triangle
+            tag = .careless
+            tip = "計算は正解！単位の書き忘れで惜しい△！"
+            reason = "数値は合っていますが単位が抜けています。正しくは「\(problem.answer)」です。"
+        } else {
+            mark = .cross
+            tag = lines.isEmpty ? .knowledge : .calculation
+            tip = lines.isEmpty ? "途中式を書いてどこで間違えたか確認しよう！" : "式の組み立て・最終計算を見直そう！"
+            reason = "あなたの答え「\(studentAnswer)」は不正解です。正解は「\(problem.answer)」。\(problem.explanation)"
+        }
+
+        let diagnosis: String
+        switch (confidence, mark) {
+        case (.confident, .circle):
+            diagnosis = "【完全理解】自信どおり正確に解けました！"
+        case (.confident, _):
+            diagnosis = "【要注意・わかったつもり】自信がありましたが式・答えにミスあり！"
+        case (_, .circle):
+            diagnosis = "【実力あり！】不安でしたが正解できています。自信を持ってOK！"
+        default:
+            diagnosis = "【伸びしろ発見】苦手な箇所が明確になり、まちがい集とノートに保存しました！"
+        }
+
+        return StepTestResultItem(
+            problemId: problem.id,
+            mark: mark,
+            studentAnswerRead: studentAnswer.isEmpty ? "（未記入）" : studentAnswer,
+            stepsAnalyzed: feedbacks,
+            mistakeTag: tag,
+            redPenTip: tip,
+            reason: reason,
+            understandingDiagnosis: diagnosis
+        )
+    }
+
     func overrideMark(printId: String, problemId: String, newMark: MarkStatus) {
         guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }),
               var results = weeklyPrints[pIdx].gradingResults,
