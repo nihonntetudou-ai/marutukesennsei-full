@@ -236,6 +236,12 @@ export async function gradeUploadedPrint({ print, imageDataUrl, settings, simula
 【先生のキャラクター設定】
 ${persona.name}：${persona.toneInstruction}
 
+【最重要ルール（他の問題と混同しない）】
+- アップロードされた画像は、下の「参考プリント」とは**別の問題（学校のプリント・塾の問題・別日のプリント・手書きの計算式）**である可能性があります。
+- まず画像内に実際に書かれている問題・数式・解答を読み取ってください。
+- 画像の問題が参考プリントと一致する場合は \`matchesReferencePrint: true\` にし、該当する \`problemId\` を使ってください。
+- 画像内に別の問題が書かれている場合は、**絶対に参考プリントの問題に置き換えず**、\`matchesReferencePrint: false\` にして、画像に書かれている問題文そのもの（\`detectedQuestion\`）に対して正誤判定と解説を行ってください。
+
 【詳細判定ロジック（汚い文字でもしっかり採点）】
 1. **汚い文字・クセ字・薄い文字の解読**: 問題文と正解の文脈を使って、乱雑な手書き数字・漢字・英語でも最大限読み取ってください。文字が汚くても中身が合っていれば**「◯（正解）」**にし、字のアドバイスだけを添えてください。
 2. **◯（正解）**: 完全正解、許容される別解、または文字は汚いが正解と解読できたもの。
@@ -244,17 +250,19 @@ ${persona.name}：${persona.toneInstruction}
 5. すべての △・× に必ず mistakeTag（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与。
 6. 画像上の指摘位置（xPercent: 10〜90, yPercent: 10〜90）を redPenAnnotations に入れてください。
 
-【問題一覧】
+【参考：選択中プリントの問題一覧】
 ${problemListText}
 
 JSON形式で簡潔に返してください：
 {
+  "matchesReferencePrint": true,
   "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
   "overallComment": "総評（選択された先生キャラクターの口調）",
   "marginComment": "プリント余白の赤ペン一言コメント（35字以内）",
   "results": [
     {
       "problemId": "問題のid",
+      "detectedQuestion": "画像に実際に書かれていた問題文",
       "mark": "○ | △ | ×",
       "studentAnswerRead": "解読した生徒の解答",
       "reason": "採点理由（先生口調・簡潔に）",
@@ -287,23 +295,34 @@ JSON形式で簡潔に返してください：
       );
 
       if (aiResult && Array.isArray(aiResult.results)) {
-        const normalizedResults = print.problems.map((prob, idx) => {
-          const hit =
-            aiResult.results.find((r) => r.problemId === prob.id) ||
-            aiResult.results[idx];
-          if (!hit) {
-            return {
-              problemId: prob.id,
-              mark: '△',
-              studentAnswerRead: '（未記入または判読中）',
-              reason: 'この問題の解答欄が見当たりませんでした。',
-              isHandwritingIssue: true,
-              mistakeTag: '単位・ケアレスミス',
-              redPenTip: '解答欄を確認しよう',
-            };
-          }
-          return { ...hit, problemId: prob.id };
-        });
+        const normalizedResults =
+          aiResult.matchesReferencePrint === false
+            ? aiResult.results.map((r, idx) => ({
+                ...r,
+                problemId: `img-${idx}-${Date.now()}`,
+              }))
+            : print.problems.map((prob, idx) => {
+                const hit =
+                  aiResult.results.find((r) => r.problemId === prob.id) ||
+                  aiResult.results[idx];
+                if (!hit) {
+                  return {
+                    problemId: prob.id,
+                    detectedQuestion: prob.question,
+                    mark: '△',
+                    studentAnswerRead: '（未記入または判読中）',
+                    reason: 'この問題の解答欄が見当たりませんでした。',
+                    isHandwritingIssue: true,
+                    mistakeTag: '単位・ケアレスミス',
+                    redPenTip: '解答欄を確認しよう',
+                  };
+                }
+                return {
+                  ...hit,
+                  problemId: prob.id,
+                  detectedQuestion: hit.detectedQuestion || prob.question,
+                };
+              });
         const normalizedPins = (aiResult.redPenAnnotations || []).map((pin, idx) => {
           const prob =
             print.problems.find((p) => p.id === pin.problemId) ||

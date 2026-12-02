@@ -51,6 +51,7 @@ export interface RedPenAnnotation {
 
 export interface GradingResultItem {
   problemId: string;
+  detectedQuestion?: string;
   mark: MarkStatus;
   studentAnswerRead: string;
   reason: string;

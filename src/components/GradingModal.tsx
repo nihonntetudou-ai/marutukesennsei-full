@@ -404,12 +404,24 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
               {/* 1問ごとの赤ペン結果 */}
               <div className="space-y-3">
-                {print.problems.map((prob, idx) => {
-                  const res = print.gradingResults?.find((r) => r.problemId === prob.id);
-                  if (!res) return null;
+                {print.gradingResults.map((res, idx) => {
+                  const prob = print.problems.find((p) => p.id === res.problemId);
+                  const displayProb: ProblemItem = prob || {
+                    id: res.problemId,
+                    subject: '算数・数学',
+                    grade: print.grade,
+                    difficulty: print.difficulty,
+                    unit: '画像から読み取った問題',
+                    akitaTag: '写真直接採点',
+                    question: res.detectedQuestion || '画像内の問題',
+                    hint: '',
+                    answer: res.studentAnswerRead,
+                    explanation: res.reason,
+                    estimatedMinutes: 5,
+                  };
                   return (
                     <div
-                      key={prob.id}
+                      key={res.problemId}
                       className="rounded-xl border border-stone-200 p-4 bg-white space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -417,10 +429,12 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           <RedPenMark mark={res.mark} size={42} />
                           <div>
                             <div className="font-bold text-sm text-stone-900">
-                              問{idx + 1} [{prob.subject}] {prob.unit}
+                              {prob
+                                ? `問${idx + 1} [${prob.subject}] ${prob.unit}`
+                                : `問${idx + 1}（画像から読み取った問題）`}
                             </div>
                             <p className="text-xs text-stone-600 mt-0.5 line-clamp-2">
-                              {prob.question}
+                              {res.detectedQuestion || displayProb.question}
                             </p>
                             {res.mistakeTag && res.mark !== '○' && (
                               <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
@@ -435,7 +449,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           {(['○', '△', '×'] as MarkStatus[]).map((m) => (
                             <button
                               key={m}
-                              onClick={() => onOverrideMark(print.id, prob.id, m)}
+                              onClick={() => onOverrideMark(print.id, res.problemId, m)}
                               className={`w-9 h-9 rounded-lg font-extrabold text-base border transition cursor-pointer ${
                                 res.mark === m
                                   ? m === '○'
@@ -469,7 +483,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           type="button"
                           onClick={() =>
                             onOpenChat({
-                              problem: prob,
+                              problem: displayProb,
                               studentAnswerRead: res.studentAnswerRead,
                               redPenComment: res.redPenTip || res.reason,
                             })
@@ -482,7 +496,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                         {res.mark !== '○' && (
                           <button
                             type="button"
-                            onClick={() => onOpenSimilar(prob)}
+                            onClick={() => onOpenSimilar(displayProb)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 cursor-pointer"
                           >
                             <BookOpenCheck className="w-3.5 h-3.5" />

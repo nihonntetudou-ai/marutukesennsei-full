@@ -164,6 +164,7 @@ struct RedPenAnnotation: Codable, Identifiable, Equatable {
 struct GradingResultItem: Codable, Identifiable, Equatable {
     var id: String { problemId }
     var problemId: String
+    var detectedQuestion: String? = nil
     var mark: MarkStatus
     var studentAnswerRead: String
     var reason: String

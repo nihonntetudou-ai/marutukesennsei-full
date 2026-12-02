@@ -771,30 +771,42 @@ struct GradingSheetView: View {
                     .foregroundStyle(Color.redPen)
             }
 
-            ForEach(Array(latestPrint.problems.prefix(15).enumerated()), id: \.element.id) { idx, prob in
-                if let r = results.first(where: { $0.problemId == prob.id }) {
-                    HStack(alignment: .top, spacing: 10) {
-                        RedPenMarkView(mark: r.mark, size: 30)
-                        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(results.prefix(15).enumerated()), id: \.element.id) { idx, r in
+                let matchedProb = latestPrint.problems.first(where: { $0.id == r.problemId })
+                HStack(alignment: .top, spacing: 10) {
+                    RedPenMarkView(mark: r.mark, size: 30)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let prob = matchedProb {
                             Text("問\(idx + 1) [\(prob.subject.rawValue)] \(prob.unit)")
                                 .font(.caption.bold())
                                 .foregroundStyle(.secondary)
                             Text(prob.question)
                                 .font(.caption)
                                 .lineLimit(2)
-                            Text("添削：\(r.redPenTip)")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(r.mark == .circle ? .primary : Color.redPen)
-                            Text("解読：\(r.studentAnswerRead)")
+                        } else if let dq = r.detectedQuestion, !dq.isEmpty {
+                            Text("問\(idx + 1)（画像から読み取った問題）")
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.redPen)
+                            Text(dq)
                                 .font(.caption)
+                                .lineLimit(3)
+                        } else {
+                            Text("問\(idx + 1)")
+                                .font(.caption.bold())
                                 .foregroundStyle(.secondary)
-                            Text(r.reason)
-                                .font(.caption)
                         }
+                        Text("添削：\(r.redPenTip)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(r.mark == .circle ? .primary : Color.redPen)
+                        Text("解読：\(r.studentAnswerRead)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(r.reason)
+                            .font(.caption)
                     }
-                    .padding(10)
-                    .officialGlassCard(cornerRadius: 12)
                 }
+                .padding(10)
+                .officialGlassCard(cornerRadius: 12)
             }
         }
     }
