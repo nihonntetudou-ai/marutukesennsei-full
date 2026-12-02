@@ -647,10 +647,9 @@ export function generateProblemsFromTemplates({ grade, difficulty, subjects, cou
     const tmpl = templates[rand(0, templates.length - 1)];
     const prob = typeof tmpl === 'function' ? tmpl() : { ...tmpl };
 
-    // ランダム性があるため、同じテンプレートでも問題文は異なることが多い
-    // 完全一致の重複のみスキップ
+    // 1周目は重複を避け、どうしてもテンプレート数が足りない場合のみ2周目で補充して必ず指定問数を満たす
     const key = `${subj}-${prob.question}`;
-    if (usedKeys.has(key)) continue;
+    if (usedKeys.has(key) && attempt < clampedCount * 3) continue;
     usedKeys.add(key);
 
     problems.push({

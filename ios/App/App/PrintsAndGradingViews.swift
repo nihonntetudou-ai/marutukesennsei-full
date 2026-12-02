@@ -52,6 +52,9 @@ struct PrintsTabView: View {
     @State private var similarTarget: ProblemItem?
     @State private var showPlanSheet: Bool = false
     @State private var displayLimit: Int = 30
+    @State private var studySeconds: Int = 0
+    @State private var timerRunning: Bool = false
+    private let studyTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var currentPrint: DailyPrint? {
         store.weeklyPrints.first(where: { $0.dayIndex == selectedDayIndex }) ?? store.weeklyPrints.first
@@ -60,15 +63,7 @@ struct PrintsTabView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.97, blue: 0.99),
-                        Color(red: 0.99, green: 0.96, blue: 0.95)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+                NotebookBackdropView()
 
                 ScrollView {
                     VStack(spacing: 14) {
@@ -128,37 +123,78 @@ struct PrintsTabView: View {
             .onChange(of: selectedDayIndex) { _, _ in
                 displayLimit = 30
             }
+            .onReceive(studyTicker) { _ in
+                if timerRunning { studySeconds += 1 }
+            }
         }
     }
 
     private var headerBanner: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("秋田県高校入試・模試対策")
-                    .font(.caption2.weight(.semibold))
+        let gradedDays = store.weeklyPrints.filter { $0.status == "採点済み" }.count
+        let timeStr = String(format: "%02d:%02d", studySeconds / 60, studySeconds % 60)
+
+        return VStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("秋田県高校入試・模試対策")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("\(store.settings.studentName)さんの毎日プリント")
+                        .font(.headline.bold())
+                    Text(
+                        store.currentUser.hasActivePro
+                            ? "1日 \(store.settings.dailyProblemCount)問（最大1,000問対応）・\(store.settings.paperSize.rawValue)印刷"
+                            : "無料プラン（1日最大5問）・短期パス/Proで最大1,000問解放"
+                    )
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text("\(store.settings.studentName)さんの毎日プリント")
-                    .font(.headline.bold())
-                Text(
-                    store.currentUser.hasActivePro
-                        ? "1日 \(store.settings.dailyProblemCount)問（最大1,000問対応）・\(store.settings.paperSize.rawValue)印刷"
-                        : "無料プラン（1日最大5問）・短期パス/Proで最大1,000問解放"
-                )
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if !store.currentUser.hasActivePro {
-                Button {
-                    showPlanSheet = true
-                } label: {
-                    Text("¥250〜解放")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Color.redPen, in: Capsule())
-                        .foregroundStyle(.white)
                 }
+                Spacer()
+                if !store.currentUser.hasActivePro {
+                    Button {
+                        showPlanSheet = true
+                    } label: {
+                        Text("¥250〜解放")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.redPen, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Label("今週の達成 \(gradedDays)/7日", systemImage: "flame.fill")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color.redPen.opacity(0.1), in: Capsule())
+                    .foregroundStyle(Color.redPen)
+
+                Button {
+                    timerRunning.toggle()
+                } label: {
+                    Label(
+                        "\(timerRunning ? "一時停止" : "集中タイマー") \(timeStr)",
+                        systemImage: timerRunning ? "pause.circle.fill" : "timer"
+                    )
+                    .font(.caption2.bold().monospacedDigit())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(timerRunning ? Color.green.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                    .foregroundStyle(timerRunning ? .green : .primary)
+                }
+
+                if studySeconds > 0 {
+                    Button("リセット") {
+                        timerRunning = false
+                        studySeconds = 0
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
             }
         }
         .padding(14)

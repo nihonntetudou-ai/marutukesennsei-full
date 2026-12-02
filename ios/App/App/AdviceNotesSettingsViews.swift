@@ -23,15 +23,7 @@ struct AdviceAndNotesTabView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.98, blue: 0.97),
-                        Color(red: 0.98, green: 0.96, blue: 0.99)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+                NotebookBackdropView()
 
                 ScrollView {
                     VStack(spacing: 14) {
@@ -244,15 +236,7 @@ struct SettingsAndPlanTabView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.97, blue: 0.99),
-                        Color(red: 0.99, green: 0.96, blue: 0.95)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+                NotebookBackdropView()
 
                 ScrollView {
                     VStack(spacing: 14) {

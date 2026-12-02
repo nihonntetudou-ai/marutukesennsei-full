@@ -243,8 +243,22 @@ export function App() {
     { key: 'settings', label: '設定・通知', icon: <Settings className="w-4 h-4" /> },
   ];
 
+  const [studySeconds, setStudySeconds] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => setStudySeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
+
+  const gradedDaysCount = state ? state.weeklyPrints.filter((p) => p.status === '採点済み').length : 0;
+  const formatTimer = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-800 flex flex-col">
+    <div className="min-h-screen text-stone-800 flex flex-col">
       {/* トースト通知 */}
       {toast && (
         <div className="no-print fixed bottom-5 right-5 z-50 bg-stone-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-semibold flex items-center gap-2">
@@ -360,32 +374,57 @@ export function App() {
       </header>
 
       {/* ブラウザ無料版バナー（アプリ版をおすすめ） */}
-      {access.tier === 'free' && !freeBannerDismissed && (
-        <div className="no-print bg-gradient-to-r from-rose-50 via-amber-50 to-sky-50 border-b border-rose-200 px-4 py-2.5">
-          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 text-stone-800">
-              <Smartphone className="w-4 h-4 text-[#E63946] shrink-0" />
-              <span>
-                <strong>現在はブラウザ無料版（1日5問まで）</strong>です。iPhoneアプリ版を利用すると<strong>1,000問生成・赤ペンチャット・類題・月間成績表分析</strong>が解放されます！
-              </span>
-            </div>
+      <div className="no-print bg-white/85 backdrop-blur-xs border-b border-stone-200/80 px-4 py-2">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-[#E63946] font-bold border border-rose-200">
+              今週の達成 {gradedDaysCount}/7日
+            </span>
+            <button
+              type="button"
+              onClick={() => setTimerRunning((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold border cursor-pointer transition ${
+                timerRunning
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              <span>{timerRunning ? '⏸ 集中タイマー' : '▶ 集中タイマー'}</span>
+              <span className="font-mono">{formatTimer(studySeconds)}</span>
+            </button>
+            {studySeconds > 0 && (
+              <button
+                type="button"
+                onClick={() => { setTimerRunning(false); setStudySeconds(0); }}
+                className="text-[11px] text-stone-500 hover:text-stone-800 underline cursor-pointer"
+              >
+                リセット
+              </button>
+            )}
+          </div>
+
+          {access.tier === 'free' && !freeBannerDismissed && (
             <div className="flex items-center gap-2">
+              <Smartphone className="w-3.5 h-3.5 text-[#E63946] shrink-0" />
+              <span className="text-stone-600 hidden sm:inline">
+                ブラウザ無料版（1日5問まで）／ iPhoneアプリ版で1,000問解放
+              </span>
               <button
                 onClick={() => setAccountModalOpen(true)}
-                className="px-3 py-1 rounded-lg bg-[#E63946] text-white font-bold hover:bg-rose-700 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#E63946] text-white font-bold hover:bg-rose-700 cursor-pointer"
               >
-                アプリ版・プランを見る
+                プランを見る
               </button>
               <button
                 onClick={() => setFreeBannerDismissed(true)}
-                className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+                className="p-0.5 text-stone-400 hover:text-stone-700 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* メインコンテンツ */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 pb-24 md:pb-6">
@@ -492,6 +531,51 @@ export function App() {
           baseProblem={similarTarget}
           onClose={() => setSimilarTarget(null)}
         />
+      )}
+
+      {/* 公開用フッター（利用規約・プライバシーポリシー） */}
+      <footer className="no-print mt-auto border-t border-stone-200/80 bg-white/70 backdrop-blur-xs py-4 px-4 pb-20 md:pb-4">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+          <span>© 2026 丸つけ先生（秋田県高校入試・模試対策 AI学習プリント）</span>
+          <div className="flex items-center gap-4">
+            <button type="button" onClick={() => setLegalModal('terms')} className="hover:text-stone-800 underline cursor-pointer">
+              利用規約
+            </button>
+            <button type="button" onClick={() => setLegalModal('privacy')} className="hover:text-stone-800 underline cursor-pointer">
+              プライバシーポリシー
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {legalModal && (
+        <div className="no-print fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-stone-200 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-stone-900">
+                {legalModal === 'terms' ? '利用規約' : 'プライバシーポリシー'}
+              </h3>
+              <button onClick={() => setLegalModal(null)} className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-xs text-stone-600 leading-relaxed space-y-2 max-h-72 overflow-y-auto">
+              {legalModal === 'terms' ? (
+                <>
+                  <p>1. 本サービス「丸つけ先生」は、小中学生の家庭学習・入試対策を支援する学習ツールです。</p>
+                  <p>2. AIによる採点・解説は学習支援を目的としており、最終的な確認は学校の教材や解答書とあわせてご活用ください。</p>
+                  <p>3. ブラウザ版は無料版（1日5問まで）として提供され、iPhoneアプリ版では追加の有料プラン（7日短期パス・月額・年額）をご利用いただけます。</p>
+                </>
+              ) : (
+                <>
+                  <p>1. 登録された学習履歴・ノート・APIキーは暗号化または端末内安全領域（Keychain等）で保護され、第三者に販売・共有されることはありません。</p>
+                  <p>2. 採点のためにアップロードされた画像は、AI採点処理にのみ使用されます。</p>
+                  <p>3. ユーザーは設定画面からいつでもAPIキーの削除やアカウントの切り替えを行えます。</p>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* モバイル用ボトムナビゲーション */}

@@ -169,11 +169,40 @@ ${wrongSummary || '特になし'}
     const today = new Date();
     const weekId = `week-${today.toISOString().slice(0, 10)}`;
 
+    const targetCount = Math.min(Math.max(Number(settings.dailyProblemCount) || 5, 1), 1000);
     const prints = (Array.isArray(aiDays) ? aiDays : []).slice(0, 7).map((dayObj, idx) => {
       const d = dayObj.dayIndex || idx + 1;
       const date = new Date(today);
       date.setDate(today.getDate() + (d - 1));
       const dateStr = date.toISOString().slice(0, 10);
+
+      const mapped = (dayObj.problems || []).map((p, qIdx) => ({
+        id: `${weekId}-d${d}-q${qIdx + 1}-ai`,
+        subject: activeSubjects.includes(p.subject) ? p.subject : activeSubjects[0],
+        grade: settings.grade,
+        difficulty: settings.difficulty,
+        unit: p.unit || '総合演習',
+        akitaTag: p.akitaTag || '秋田県入試基礎',
+        question: p.question || '',
+        hint: p.hint || '',
+        answer: p.answer || '',
+        explanation: p.explanation || '',
+        estimatedMinutes: Number(p.estimatedMinutes) || 8,
+      }));
+
+      // AIの返却問題数が指定数に満たない場合はテンプレートから確実に補充（10問中数問消える現象を防止）
+      if (mapped.length < targetCount) {
+        const extra = generateProblemsFromTemplates({
+          grade: settings.grade,
+          difficulty: settings.difficulty,
+          subjects: activeSubjects.length > 0 ? activeSubjects : ['算数・数学', '国語'],
+          count: targetCount - mapped.length,
+        }).map((ep, eIdx) => ({
+          ...ep,
+          id: `${weekId}-d${d}-q${mapped.length + eIdx + 1}-sup`,
+        }));
+        mapped.push(...extra);
+      }
 
       return {
         id: `${weekId}-day-${d}`,
@@ -184,19 +213,7 @@ ${wrongSummary || '特になし'}
         grade: settings.grade,
         difficulty: settings.difficulty,
         status: '未印刷',
-        problems: (dayObj.problems || []).map((p, qIdx) => ({
-          id: `${weekId}-d${d}-q${qIdx + 1}-ai`,
-          subject: activeSubjects.includes(p.subject) ? p.subject : activeSubjects[0],
-          grade: settings.grade,
-          difficulty: settings.difficulty,
-          unit: p.unit || '総合演習',
-          akitaTag: p.akitaTag || '秋田県入試基礎',
-          question: p.question || '',
-          hint: p.hint || '',
-          answer: p.answer || '',
-          explanation: p.explanation || '',
-          estimatedMinutes: Number(p.estimatedMinutes) || 8,
-        })),
+        problems: mapped.slice(0, targetCount),
       };
     });
 

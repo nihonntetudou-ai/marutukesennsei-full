@@ -36,15 +36,7 @@ struct WrongBookTabView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.99, green: 0.96, blue: 0.96),
-                        Color(red: 0.96, green: 0.97, blue: 0.99)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+                NotebookBackdropView()
 
                 ScrollView {
                     VStack(spacing: 14) {
@@ -341,15 +333,7 @@ struct MonthlyReportTabView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.97, blue: 1.0),
-                        Color(red: 0.99, green: 0.97, blue: 0.94)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+                NotebookBackdropView()
 
                 ScrollView {
                     VStack(spacing: 14) {

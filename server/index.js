@@ -256,6 +256,11 @@ app.use(
 );
 app.use(express.json({ limit: '12mb' }));
 
+// ヘルスチェック（公開・デプロイ死活監視用）
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'marutsuke-sensei', timestamp: new Date().toISOString() });
+});
+
 // ================= アカウント・プラン API =================
 
 app.post('/api/auth/register', authRateLimit, (req, res) => {

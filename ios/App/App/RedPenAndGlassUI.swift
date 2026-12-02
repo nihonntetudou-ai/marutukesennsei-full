@@ -5,6 +5,43 @@ extension Color {
     static let redPen = Color(red: 230 / 255, green: 57 / 255, blue: 70 / 255) // #E63946
     static let hanamaruGold = Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255)
     static let paperBg = Color(red: 250 / 255, green: 249 / 255, blue: 246 / 255)
+    static let notebookWarmBg = Color(red: 250 / 255, green: 248 / 255, blue: 244 / 255)
+}
+
+// 清潔感と落ち着きのある方眼ノート調ライト背景（全タブ統一）
+struct NotebookBackdropView: View {
+    var body: some View {
+        ZStack {
+            Color.notebookWarmBg
+            Canvas { ctx, size in
+                let step: CGFloat = 24
+                var grid = Path()
+                var x: CGFloat = 0
+                while x < size.width {
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
+                    x += step
+                }
+                var y: CGFloat = 0
+                while y < size.height {
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                    y += step
+                }
+                ctx.stroke(grid, with: .color(Color.gray.opacity(0.08)), lineWidth: 0.7)
+            }
+            LinearGradient(
+                colors: [
+                    Color.redPen.opacity(0.045),
+                    Color.clear,
+                    Color.blue.opacity(0.03)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        .ignoresSafeArea()
+    }
 }
 
 // Apple公式のシステムマテリアル（iOS 26+ .glassEffect）を適用するモディファイア
