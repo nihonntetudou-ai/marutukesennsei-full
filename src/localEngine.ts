@@ -501,18 +501,18 @@ export const localFallbackApi = {
     const pr = ws.weeklyPrints.find((p) => p.id === printId);
     if (!pr) throw new Error('プリントが見つかりません');
 
-    // オフライン・ブラウザ無料版では画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
+    // オフライン・APIキー未設定時は画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
     const results: GradingResultItem[] = [
       {
         problemId: `img-unverified-${Date.now()}`,
-        detectedQuestion: 'アップロード画像（AI画像解読にはプレミアム課金＋Gemini APIが必要です）',
+        detectedQuestion: 'アップロード画像（Gemini APIキーを設定すると写真から自動採点できます）',
         mark: '△',
-        studentAnswerRead: '（ブラウザ無料版では画像認識を停止しています）',
+        studentAnswerRead: '（Gemini APIキー未設定のため画像認識を待機中）',
         reason:
-          '写真に写っている問題を他の問題へ勝手にすり替えないため、AI画像解読が無効な状態では自動採点を行いません。「理解度テスト」タブから途中式・答えを直接入力して採点するか、iPhoneアプリ版をご利用ください。',
+          '写真に写っている問題を他の問題へ勝手にすり替えないため、Gemini APIキー未設定時は画像自動採点を行いません。「設定」タブで Gemini API キーを登録すると写真採点がすぐ使えます（キーなしでも「理解度テスト」タブから途中式・答えを入力して採点できます）。',
         isHandwritingIssue: false,
         mistakeTag: '知識・理解不足',
-        redPenTip: 'プレミアムAI解読または理解度テストをご利用ください',
+        redPenTip: '「設定」タブでGemini APIキーを登録するか、理解度テストをご利用ください',
       },
     ];
 
@@ -521,8 +521,8 @@ export const localFallbackApi = {
     if (payload.imageDataUrl) pr.uploadedImageDataUrl = payload.imageDataUrl;
     pr.handwritingQuality = undefined;
     pr.hanamaruEarned = false;
-    pr.marginComment = '写真AI解読はプレミアム限定です（他の問題にはすり替えません）';
-    pr.overallComment = 'ブラウザ無料版では画像認識を行いません。理解度テストから入力採点できます。';
+    pr.marginComment = '「設定」タブで Gemini API キーを登録すると写真からそのまま自動採点できます！';
+    pr.overallComment = 'Gemini API キーを設定すると写真AI採点が使えます。理解度テストはキーなしでそのまま採点できます。';
     pr.gradingResults = results;
     pr.redPenAnnotations = [];
 

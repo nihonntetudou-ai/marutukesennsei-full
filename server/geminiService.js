@@ -478,26 +478,26 @@ JSON形式で簡潔に返してください：
     }
   }
 
-  // AI API未有効（ブラウザ無料版・未契約時）は画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
+  // Gemini APIキー未設定時は画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
   return {
     source: 'requires-ai-api',
     hanamaruEarned: false,
     handwritingQuality: '未解析',
     overallComment:
-      'ブラウザ無料版では写真内の問題自動認識（Gemini AI API）は利用できません（他の問題にはすり替えません）。',
-    marginComment: '写真AI解読はプレミアムプラン限定です（理解度テストから入力採点できます）',
+      '写真からのAI自動採点を使うには、「設定」タブで Gemini API キーを登録してください（他の問題へすり替えません）。',
+    marginComment: '「設定」タブで Gemini API キーを登録すると写真からそのまま自動採点できます！',
     redPenAnnotations: [],
     results: [
       {
         problemId: `img-unverified-${Date.now()}`,
-        detectedQuestion: 'アップロード画像（AI画像解読にはプレミアム課金＋Gemini APIが必要です）',
+        detectedQuestion: 'アップロード画像（Gemini APIキーを設定すると写真から自動採点できます）',
         mark: '△',
-        studentAnswerRead: '（ブラウザ無料版では画像認識を停止しています）',
+        studentAnswerRead: '（Gemini APIキー未設定のため画像認識を待機中）',
         reason:
-          '写真に写っている問題を他の問題へ勝手にすり替えないため、AI画像解読が無効な状態では自動採点を行いません。「理解度テスト」タブから途中式・答えを直接入力して採点するか、iPhoneアプリ版（オンデバイスOCR／プレミアムAI解読）をご利用ください。',
+          '写真に写っている問題を他の問題へ勝手にすり替えないため、Gemini APIキー未設定時は画像自動採点を行いません。「設定」タブで Gemini API キーを登録すると写真採点がすぐ使えます（キーなしでも「理解度テスト」タブから途中式・答えを入力して採点できます）。',
         isHandwritingIssue: false,
         mistakeTag: '知識・理解不足',
-        redPenTip: 'プレミアムAI解読または理解度テストをご利用ください',
+        redPenTip: '「設定」タブでGemini APIキーを登録するか、理解度テストをご利用ください',
       },
     ],
   };
