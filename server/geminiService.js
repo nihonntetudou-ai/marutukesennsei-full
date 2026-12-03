@@ -58,33 +58,46 @@ function formatPersonaComment(personaKey, type, context = {}) {
 }
 
 async function callGemini(apiKey, parts, expectJson = true, fast = false) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const generationConfig = expectJson
-    ? { responseMimeType: 'application/json', temperature: 0.25 }
-    : { temperature: 0.5 };
-  if (fast) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  const cleanKey = String(apiKey || '').trim();
+  const models = [GEMINI_MODEL, 'gemini-2.0-flash'];
+  let lastErr = null;
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    const generationConfig = expectJson
+      ? { responseMimeType: 'application/json', temperature: 0.25 }
+      : { temperature: 0.5 };
+    if (fast && model.startsWith('gemini-2.5')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    const body = {
+      contents: [{ parts }],
+      generationConfig,
+    };
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      lastErr = new Error(`Gemini API error (${res.status}): ${errText}`);
+      if (res.status === 404 || res.status === 503) continue;
+      throw lastErr;
+    }
+
+    const data = await res.json();
+    const resParts = data?.candidates?.[0]?.content?.parts || [];
+    const textPart = [...resParts].reverse().find((p) => typeof p?.text === 'string' && !p.thought) || resParts[0];
+    const rawText = String(textPart?.text || '').trim();
+    if (!expectJson) return rawText;
+    const stripped = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    return JSON.parse(stripped);
   }
-  const body = {
-    contents: [{ parts }],
-    generationConfig,
-  };
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API error (${res.status}): ${errText}`);
-  }
-
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!expectJson) return text;
-  return JSON.parse(text);
+  throw lastErr || new Error('Gemini API error');
 }
 
 function parseDataUrl(dataUrl) {
@@ -475,6 +488,26 @@ JSON形式で簡潔に返してください：
       }
     } catch (err) {
       console.warn('Gemini grading fallback:', err.message);
+      return {
+        source: 'gemini-error',
+        hanamaruEarned: false,
+        handwritingQuality: '未解析',
+        overallComment: 'Gemini APIでの画像解読中にエラーが発生しました。APIキーが正しいかご確認ください。',
+        marginComment: 'Gemini APIエラー（設定タブのAPIキーをご確認ください）',
+        redPenAnnotations: [],
+        results: [
+          {
+            problemId: `img-err-${Date.now()}`,
+            detectedQuestion: 'アップロード画像（AI呼び出しエラー）',
+            mark: '△',
+            studentAnswerRead: '（API呼び出しエラー）',
+            reason: `Gemini APIとの通信でエラーが発生しました。設定タブまたはRender環境変数のAPIキー（AIza...）に余分な空白や誤りがないかご確認ください。（詳細: ${String(err.message || '').slice(0, 120)}）`,
+            isHandwritingIssue: false,
+            mistakeTag: '知識・理解不足',
+            redPenTip: 'Gemini APIキー（AIza...）をご確認ください',
+          },
+        ],
+      };
     }
   }
 

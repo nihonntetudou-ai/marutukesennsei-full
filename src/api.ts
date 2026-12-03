@@ -59,8 +59,9 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   };
 }
 
-async function fastFetch(url: string, init: RequestInit = {}, timeoutMs = 900): Promise<Response> {
-  if (serverOfflineSession) {
+async function fastFetch(url: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+  const env = detectAppEnvironment();
+  if (env.isNativeIOS && serverOfflineSession) {
     throw new Error('OFFLINE_MODE');
   }
   const controller = new AbortController();
@@ -70,8 +71,9 @@ async function fastFetch(url: string, init: RequestInit = {}, timeoutMs = 900): 
     serverOfflineSession = false;
     return res;
   } catch (err) {
-    // サーバー未接続（実機iPhone単体起動など）は以降ローカル即時モードへ自動切替
-    serverOfflineSession = true;
+    if (env.isNativeIOS) {
+      serverOfflineSession = true;
+    }
     throw err;
   } finally {
     clearTimeout(id);
@@ -215,7 +217,7 @@ export async function updateAccountPlan(
 
 export async function fetchAppState(): Promise<AppState> {
   try {
-    const res = await fastFetch(`${getBaseUrl()}/state`, { headers: authHeaders() }, 800);
+    const res = await fastFetch(`${getBaseUrl()}/state`, { headers: authHeaders() }, 15000);
     if (!res.ok) throw new Error('サーバーエラー');
     const data: AppState = await res.json();
     saveServerStateToLocalCache(data);
@@ -251,7 +253,7 @@ export async function generateWeeklyPrints(
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ settings }),
       },
-      6000
+      45000
     );
     if (!res.ok) throw new Error('生成エラー');
     return res.json();
@@ -292,7 +294,7 @@ export async function gradePrint(
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       },
-      8000
+      45000
     );
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));

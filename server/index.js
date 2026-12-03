@@ -255,7 +255,19 @@ function sanitizeSettings(settings) {
 function isValidImageDataUrl(val) {
   if (!val) return true;
   if (typeof val !== 'string') return false;
-  return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val);
+  return /^data:image\/(png|jpeg|jpg|webp|gif|heic|heif|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(val);
+}
+
+function findPrintFlexible(weeklyPrints = [], rawId = '') {
+  const exact = weeklyPrints.find((p) => p.id === rawId);
+  if (exact) return exact;
+  const m = /day-(\d+)/i.exec(String(rawId));
+  if (m) {
+    const dayIdx = Number(m[1]);
+    const byDay = weeklyPrints.find((p) => p.dayIndex === dayIdx);
+    if (byDay) return byDay;
+  }
+  return weeklyPrints[0] || null;
 }
 
 // 認証エンドポイント用 ブルートフォース対策レートリミッタ
@@ -853,7 +865,7 @@ function checkAndIncrementFreeGradeQuota(db, isPro, billingCycle) {
 app.post('/api/prints/:id/mark-printed', (req, res) => {
   const store = loadStore();
   const { db } = resolveUser(req, store);
-  const print = db.weeklyPrints.find((p) => p.id === req.params.id);
+  const print = findPrintFlexible(db.weeklyPrints, req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
   if (print.status === '未印刷') {
     print.status = '印刷済み';
@@ -866,7 +878,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
   const pro = isProActive(req, user);
-  const print = db.weeklyPrints.find((p) => p.id === req.params.id);
+  const print = findPrintFlexible(db.weeklyPrints, req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
 
   const quota = checkAndIncrementFreeGradeQuota(db, pro, user?.billingCycle);
