@@ -658,8 +658,13 @@ JSON形式で返してください：
   };
 }
 
-export async function generatePersonalizedAdvice({ settings, weeklyPrints, wrongBank, schoolNotes }) {
-  const graded = weeklyPrints.filter((p) => p.status === '採点済み');
+export async function generatePersonalizedAdvice({
+  settings,
+  weeklyPrints = [],
+  wrongBank = [],
+  schoolNotes = [],
+}) {
+  const graded = (weeklyPrints || []).filter((p) => p.status === '採点済み');
   let total = 0;
   let circle = 0;
   let triangle = 0;

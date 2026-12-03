@@ -20,7 +20,7 @@ import { generateProblemsFromTemplates } from './problemGenerator.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT_DIR, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT_DIR, 'data');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 const ENC_DB_PATH = path.join(DATA_DIR, 'db.enc.json');
 const KEY_PATH = path.join(DATA_DIR, '.secret.key');
@@ -101,6 +101,7 @@ function sanitizeUser(u) {
     plan: u.plan,
     billingCycle: u.billingCycle,
     planExpiresAt: u.planExpiresAt,
+    promoUnlocked: Boolean(u.promoUnlocked),
     createdAt: u.createdAt,
   };
 }
@@ -277,11 +278,43 @@ function authRateLimit(req, res, next) {
 }
 
 function isProActive(req, user) {
+  if (user?.promoUnlocked === true && user?.plan === 'app_pro') {
+    if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
+      return Date.now() < new Date(user.planExpiresAt).getTime();
+    }
+    return true;
+  }
   if (req.headers['x-app-env'] !== 'app' || user?.plan !== 'app_pro') return false;
   if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
     return Date.now() < new Date(user.planExpiresAt).getTime();
   }
   return true;
+}
+
+const DEFAULT_PROMO_HASHES = [
+  // SHA-256("MARUTSUKE-DEV-FREE")
+  '3168d03bf3eec6e1ba6a75ad46c80ec64ef56ca2e1d9afbba779d124ba8c5f30',
+];
+
+function verifyDeveloperPromoCode(rawCode) {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!clean || clean.length > 64) return false;
+  const inputHash = crypto.createHash('sha256').update(clean).digest();
+
+  const envCodes = (process.env.DEVELOPER_PROMO_CODES || '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+
+  for (const code of envCodes) {
+    const h = crypto.createHash('sha256').update(code).digest();
+    if (crypto.timingSafeEqual(inputHash, h)) return true;
+  }
+  for (const hex of DEFAULT_PROMO_HASHES) {
+    const h = Buffer.from(hex, 'hex');
+    if (h.length === inputHash.length && crypto.timingSafeEqual(inputHash, h)) return true;
+  }
+  return false;
 }
 
 const EXTRA_ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
@@ -293,6 +326,7 @@ const ALLOWED_ORIGIN_RE =
   /^(https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?|(capacitor|ionic):\/\/localhost)$/i;
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -300,24 +334,45 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
   res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com"
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com https://checkout.stripe.com"
   );
   next();
 });
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
 app.use(
-  cors({
-    origin(origin, cb) {
-      if (!origin || ALLOWED_ORIGIN_RE.test(origin) || EXTRA_ALLOWED_ORIGINS.includes(origin)) {
-        cb(null, true);
-      } else {
-        cb(new Error('Not allowed by CORS'));
-      }
+  cors((req, cb) => {
+    const origin = req.headers.origin;
+    if (!origin) return cb(null, { origin: true });
+    let isSameOrigin = false;
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+      isSameOrigin = Boolean(reqHost && originHost === reqHost);
+    } catch {
+      isSameOrigin = false;
+    }
+    if (isSameOrigin || ALLOWED_ORIGIN_RE.test(origin) || EXTRA_ALLOWED_ORIGINS.includes(origin)) {
+      cb(null, { origin: true });
+    } else {
+      cb(new Error('Not allowed by CORS'));
+    }
+  })
+);
+app.use(
+  express.json({
+    limit: '12mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
     },
   })
 );
-app.use(express.json({ limit: '12mb' }));
 
 // ヘルスチェック（公開・デプロイ死活監視用）
 app.get('/api/health', (_req, res) => {
@@ -411,7 +466,7 @@ app.put('/api/account/plan', (req, res) => {
   }
   user.plan = plan;
   if (plan === 'app_pro') {
-    const validCycles = ['pass_7d', 'monthly', 'yearly'];
+    const validCycles = ['pass_7d', 'advance', 'monthly', 'yearly'];
     user.billingCycle = validCycles.includes(billingCycle) ? billingCycle : 'monthly';
     if (user.billingCycle === 'pass_7d') {
       user.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -421,6 +476,7 @@ app.put('/api/account/plan', (req, res) => {
   } else {
     delete user.billingCycle;
     delete user.planExpiresAt;
+    delete user.promoUnlocked;
   }
   saveStore(store);
   res.json({ user: sanitizeUser(user) });
@@ -461,6 +517,138 @@ app.post('/api/auth/oauth', authRateLimit, (req, res) => {
   res.json({ token, user: sanitizeUser(found), provider });
 });
 
+app.post('/api/auth/redeem-code', authRateLimit, (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  const { code } = req.body || {};
+  if (!verifyDeveloperPromoCode(code)) {
+    return res.status(400).json({ error: 'コードが正しくありません' });
+  }
+  user.plan = 'app_pro';
+  user.billingCycle = 'monthly';
+  user.promoUnlocked = true;
+  delete user.planExpiresAt;
+  saveStore(store);
+  res.json({ user: sanitizeUser(user), message: '開発者コードを確認しました！月額プランが無料で有効になりました。' });
+});
+
+// ================= 本番Web決済セキュリティ（Stripe Checkout 委譲・カード情報非保持） =================
+
+app.post('/api/billing/checkout', authRateLimit, async (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  const { billingCycle } = req.body || {};
+  const allowedCycles = ['pass_7d', 'advance', 'monthly', 'yearly'];
+  if (!allowedCycles.includes(billingCycle)) {
+    return res.status(400).json({ error: '不正なプラン種別です' });
+  }
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  const priceMap = {
+    pass_7d: process.env.STRIPE_PRICE_PASS7D,
+    advance: process.env.STRIPE_PRICE_ADVANCE,
+    monthly: process.env.STRIPE_PRICE_MONTHLY,
+    yearly: process.env.STRIPE_PRICE_YEARLY,
+  };
+  const priceId = priceMap[billingCycle];
+  if (!stripeKey || !priceId) {
+    return res.status(503).json({
+      error: 'Web決済はStripe公式決済設定の登録後に利用できます。開発者コードをお持ちの方は下のコード欄から解放できます。',
+    });
+  }
+  try {
+    const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
+    // Open Redirect防止：自ホストと一致する安全なHTTPS/localhostオリジンのみ許可
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
+    const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
+    const safeOrigin = `${proto}://${reqHost}`;
+    const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
+    const body = new URLSearchParams({
+      mode,
+      'line_items[0][price]': priceId,
+      'line_items[0][quantity]': '1',
+      success_url: `${safeOrigin}/?checkout=success`,
+      cancel_url: `${safeOrigin}/?checkout=cancel`,
+      client_reference_id: user.id,
+      'metadata[userId]': user.id,
+      'metadata[billingCycle]': String(billingCycle),
+    });
+    const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: body.toString(),
+    });
+    const data = await stripeRes.json();
+    if (!stripeRes.ok || !data.url) {
+      return res.status(502).json({ error: 'Stripe決済セッションの作成に失敗しました' });
+    }
+    return res.json({ url: data.url });
+  } catch {
+    return res.status(502).json({ error: '決済サービスとの通信に失敗しました' });
+  }
+});
+
+app.post('/api/billing/webhook', (req, res) => {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  const sigHeader = String(req.headers['stripe-signature'] || '');
+  if (!secret || !sigHeader) {
+    return res.status(400).send('Missing signature');
+  }
+  const parts = Object.fromEntries(
+    sigHeader
+      .split(',')
+      .map((kv) => kv.trim().split('='))
+      .filter(([k, v]) => k && v)
+  );
+  const timestamp = Number(parts.t);
+  const v1 = parts.v1;
+  if (!Number.isFinite(timestamp) || !v1) return res.status(400).send('Invalid signature');
+
+  // リプレイ攻撃防止（5分以上のタイムスタンプ差は拒否）
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - timestamp) > 300) {
+    return res.status(400).send('Signature timestamp expired');
+  }
+
+  const rawBody = Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+  const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex');
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(v1, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(400).send('Signature mismatch');
+  }
+  try {
+    const event = JSON.parse(rawBody);
+    if (event.type === 'checkout.session.completed') {
+      const session = event.data?.object || {};
+      const paid = session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+      const meta = session.metadata || {};
+      const userId = meta.userId || session.client_reference_id;
+      if (paid && userId) {
+        const store = loadStore();
+        const targetUser = store.users.find((u) => u.id === userId);
+        if (targetUser) {
+          targetUser.plan = 'app_pro';
+          targetUser.billingCycle = ['pass_7d', 'advance', 'monthly', 'yearly'].includes(meta.billingCycle)
+            ? meta.billingCycle
+            : 'monthly';
+          targetUser.promoUnlocked = true;
+          if (targetUser.billingCycle === 'pass_7d') {
+            targetUser.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+          } else {
+            delete targetUser.planExpiresAt;
+          }
+          saveStore(store);
+        }
+      }
+    }
+  } catch {}
+  res.json({ received: true });
+});
+
 // ================= アプリ状態・学習 API =================
 
 app.get('/api/state', (req, res) => {
@@ -492,9 +680,10 @@ app.put('/api/settings', (req, res) => {
   delete incoming.hasGeminiApiKey;
   delete incoming.allowAiApi;
 
-  // ブラウザ無料版または未契約時は1日最大5問に制限
-  if (!pro && incoming.dailyProblemCount > 5) {
-    incoming.dailyProblemCount = 5;
+  // プランに応じた1日最大問題数制限（無料5問 / アドバンス30問 / プレミアム1000問）
+  const maxDaily = getMaxProblemsForUser(req, user);
+  if (incoming.dailyProblemCount > maxDaily) {
+    incoming.dailyProblemCount = maxDaily;
   }
   db.settings = { ...db.settings, ...incoming };
   saveStore(store);
@@ -513,12 +702,11 @@ app.post('/api/prints/generate-week', async (req, res) => {
     delete patch.allowAiApi;
     db.settings = { ...db.settings, ...patch };
   }
+  const maxDaily = getMaxProblemsForUser(req, user);
   const effectiveSettings = {
     ...db.settings,
     allowAiApi: pro,
-    dailyProblemCount: pro
-      ? Math.min(1000, Math.max(1, Number(db.settings.dailyProblemCount) || 5))
-      : Math.min(5, Math.max(1, Number(db.settings.dailyProblemCount) || 5)),
+    dailyProblemCount: Math.min(maxDaily, Math.max(1, Number(db.settings.dailyProblemCount) || 5)),
   };
 
   const { source, prints } = await generateWeeklyPrints({
@@ -531,17 +719,24 @@ app.post('/api/prints/generate-week', async (req, res) => {
   res.json({ source, weeklyPrints: db.weeklyPrints });
 });
 
-function checkAndIncrementFreeGradeQuota(db, isPro) {
-  if (isPro) return { allowed: true, remaining: 9999 };
+function getMaxProblemsForUser(req, user) {
+  if (!isProActive(req, user)) return 5;
+  if (user?.billingCycle === 'advance') return 30;
+  return 1000;
+}
+
+function checkAndIncrementFreeGradeQuota(db, isPro, billingCycle) {
+  if (isPro && billingCycle !== 'advance') return { allowed: true, remaining: 9999 };
+  const limit = isPro && billingCycle === 'advance' ? 15 : 2;
   const today = new Date().toISOString().slice(0, 10);
   if (!db.dailyGradeUsage || db.dailyGradeUsage.date !== today) {
     db.dailyGradeUsage = { date: today, count: 0 };
   }
-  if (db.dailyGradeUsage.count >= 2) {
+  if (db.dailyGradeUsage.count >= limit) {
     return { allowed: false, remaining: 0 };
   }
   db.dailyGradeUsage.count += 1;
-  return { allowed: true, remaining: Math.max(0, 2 - db.dailyGradeUsage.count) };
+  return { allowed: true, remaining: Math.max(0, limit - db.dailyGradeUsage.count) };
 }
 
 app.post('/api/prints/:id/mark-printed', (req, res) => {
@@ -563,11 +758,13 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   const print = db.weeklyPrints.find((p) => p.id === req.params.id);
   if (!print) return res.status(404).json({ error: 'Print not found' });
 
-  const quota = checkAndIncrementFreeGradeQuota(db, pro);
+  const quota = checkAndIncrementFreeGradeQuota(db, pro, user?.billingCycle);
   if (!quota.allowed) {
-    return res.status(403).json({
-      error: '無料プランの丸つけは1日2回までです。iPhoneアプリのプレミアム（7日パス ¥250〜）で無制限＆AI API採点が解放されます。',
-    });
+    const msg =
+      pro && user?.billingCycle === 'advance'
+        ? 'アドバンスプランの丸つけは1日15回までです。プレミアムプランで無制限になります。'
+        : '無料プランの丸つけは1日2回までです。アドバンス（月額¥480）やプレミアムで上限を解放できます。';
+    return res.status(403).json({ error: msg });
   }
 
   const { imageDataUrl, simulatedQuality } = req.body || {};
@@ -671,9 +868,10 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     db.schoolNotes.unshift(autoNote);
   }
   db.lastAdvice = await generatePersonalizedAdvice({
-    settings: db.settings,
-    wrongBank: db.wrongBank,
-    schoolNotes: db.schoolNotes,
+    settings: { ...db.settings, allowAiApi: pro },
+    weeklyPrints: db.weeklyPrints || [],
+    wrongBank: db.wrongBank || [],
+    schoolNotes: db.schoolNotes || [],
   });
   }
 
@@ -944,7 +1142,7 @@ app.post('/api/understanding-test/create', (req, res) => {
   const store = loadStore();
   const { user, db } = resolveUser(req, store);
   const { subject, count } = req.body || {};
-  const maxAllowed = isProActive(req, user) ? 20 : 5;
+  const maxAllowed = !isProActive(req, user) ? 3 : user?.billingCycle === 'advance' ? 10 : 20;
   const targetCount = Math.min(maxAllowed, Math.max(1, Number(count) || 5));
 
   const targetSubjects =
@@ -990,7 +1188,7 @@ app.post('/api/understanding-test/grade', async (req, res) => {
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: '採点するテスト問題がありません' });
   }
-  const quota = checkAndIncrementFreeGradeQuota(db, pro);
+  const quota = checkAndIncrementFreeGradeQuota(db, pro, user?.billingCycle);
   if (!quota.allowed) {
     return res.status(403).json({
       error: '無料プランの採点・テスト診断は1日2回までです。プレミアムプランで無制限＆AI API診断を解放できます。',
@@ -1042,9 +1240,10 @@ app.post('/api/understanding-test/grade', async (req, res) => {
   });
 
   db.lastAdvice = await generatePersonalizedAdvice({
-    settings: db.settings,
-    wrongBank: db.wrongBank,
-    schoolNotes: db.schoolNotes,
+    settings: { ...db.settings, allowAiApi: pro },
+    weeklyPrints: db.weeklyPrints || [],
+    wrongBank: db.wrongBank || [],
+    schoolNotes: db.schoolNotes || [],
   });
 
   saveStore(store);

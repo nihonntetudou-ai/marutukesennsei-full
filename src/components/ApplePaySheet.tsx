@@ -24,20 +24,27 @@ const CYCLE_OPTIONS: Record<
     badge: 'テスト前',
     priceText: '¥250（買い切り）',
     todayText: '¥250（7日間有効）',
-    renewalNote: '買い切りパスです（自動更新なし）。7日後に自動で無料版に戻るためテスト前や長期休みに最適です。',
+    renewalNote: '買い切り（自動更新なし）。7日間プレミアム全機能を利用できます。',
+  },
+  advance: {
+    title: 'アドバンス',
+    badge: 'お手頃',
+    priceText: '¥480 / 月',
+    todayText: '¥0（7日間無料）',
+    renewalNote: '1日30問・丸つけ15回/日・AI API解読・途中式診断が使えるお得なプランです。',
   },
   monthly: {
-    title: '月額プラン',
-    priceText: '¥780 / 月（7日無料）',
+    title: 'プレミアム月額',
+    priceText: '¥780 / 月',
     todayText: '¥0（7日間無料）',
-    renewalNote: '無料トライアル終了後に自動で ¥780/月 が請求されます。iPhoneの設定からいつでも解約できます。',
+    renewalNote: '1日1,000問・丸つけ無制限・全機能フル解放の月額プランです。',
   },
   yearly: {
-    title: '年額プラン',
-    badge: '2ヶ月分お得',
+    title: 'プレミアム年額',
+    badge: '2ヶ月お得',
     priceText: '¥7,800 / 年',
     todayText: '¥0（7日間無料）',
-    renewalNote: '無料トライアル終了後に自動で ¥7,800/年 が請求されます。iPhoneの設定からいつでも解約できます。',
+    renewalNote: '1日1,000問・丸つけ無制限・全機能フル解放の年額プランです。',
   },
 };
 
@@ -88,9 +95,9 @@ export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
         </div>
 
         <div className="p-5 space-y-3.5">
-          {/* 支払いサイクル選択（7日短期パス / 月額 / 年額） */}
-          <div className="grid grid-cols-3 gap-2">
-            {(['pass_7d', 'monthly', 'yearly'] as BillingCycle[]).map((c) => {
+          {/* 支払いサイクル選択 */}
+          <div className="grid grid-cols-2 gap-2">
+            {(['pass_7d', 'advance', 'monthly', 'yearly'] as BillingCycle[]).map((c) => {
               const opt = CYCLE_OPTIONS[c];
               const selected = cycle === c;
               return (
@@ -105,18 +112,22 @@ export const ApplePaySheet: React.FC<ApplePaySheetProps> = ({
                       : 'bg-white/60 border-stone-200 text-stone-600 hover:bg-white'
                   }`}
                 >
-                  <div className="flex flex-col gap-0.5">
-                    {opt.badge ? (
-                      <span className="self-start text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-stone-900">{opt.title}</span>
+                    {opt.badge && (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
                         {opt.badge}
                       </span>
-                    ) : (
-                      <span className="text-[9px] opacity-0">-</span>
                     )}
-                    <span className="text-[11px] font-bold text-stone-900">{opt.title}</span>
                   </div>
                   <div className="text-xs font-extrabold text-[#E63946] mt-1">
-                    {c === 'pass_7d' ? '¥250' : c === 'monthly' ? '¥780/月' : '¥7,800/年'}
+                    {c === 'pass_7d'
+                      ? '¥250'
+                      : c === 'advance'
+                      ? '¥480/月'
+                      : c === 'monthly'
+                      ? '¥780/月'
+                      : '¥7,800/年'}
                   </div>
                 </button>
               );

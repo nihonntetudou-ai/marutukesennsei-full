@@ -83,6 +83,7 @@ enum MistakeTag: String, Codable, CaseIterable, Identifiable {
 
 enum BillingCycle: String, Codable, CaseIterable, Identifiable {
     case pass7d = "pass_7d"
+    case advance = "advance"
     case monthly = "monthly"
     case yearly = "yearly"
     var id: String { rawValue }
@@ -90,22 +91,25 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .pass7d: return "7日短期パス"
-        case .monthly: return "月額プラン"
-        case .yearly: return "年額プラン（2ヶ月分お得）"
+        case .advance: return "アドバンスプラン"
+        case .monthly: return "プレミアム月額"
+        case .yearly: return "プレミアム年額（2ヶ月お得）"
         }
     }
 
     var priceLabel: String {
         switch self {
-        case .pass7d: return "¥250（買い切り・自動更新なし）"
-        case .monthly: return "¥780 / 月（7日間無料）"
-        case .yearly: return "¥7,800 / 年（7日間無料）"
+        case .pass7d: return "¥250（買い切り）"
+        case .advance: return "¥480 / 月（1日30問・丸つけ15回）"
+        case .monthly: return "¥780 / 月（無制限）"
+        case .yearly: return "¥7,800 / 年（無制限）"
         }
     }
 
     var decimalAmount: NSDecimalNumber {
         switch self {
         case .pass7d: return NSDecimalNumber(string: "250")
+        case .advance: return NSDecimalNumber(string: "480")
         case .monthly: return NSDecimalNumber(string: "780")
         case .yearly: return NSDecimalNumber(string: "7800")
         }
@@ -127,6 +131,7 @@ struct UserAccount: Codable, Identifiable, Equatable {
     var isPro: Bool
     var billingCycle: BillingCycle?
     var planExpiresAt: Date?
+    var promoUnlocked: Bool? = nil
     var passwordHash: String
     var familyLinkCode: String? = nil
     var linkedStudentId: String? = nil

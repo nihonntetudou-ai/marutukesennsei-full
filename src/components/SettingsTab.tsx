@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Save, Bell, Sparkles, KeyRound, GraduationCap, CheckCircle2, FileText, Smartphone, UserCheck } from 'lucide-react';
+import { Save, Bell, KeyRound, GraduationCap, CheckCircle2, FileText, UserCheck } from 'lucide-react';
 import { Difficulty, GradeLevel, PaperSize, StudySettings, Subject, TeacherPersona } from '../types';
 
 const PERSONAS: { value: TeacherPersona; label: string; sample: string }[] = [
@@ -464,10 +464,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {maxDailyProblems <= 5 ? (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2">
               <p className="text-xs font-bold text-amber-900">
-                🔒 Gemini AI API（高精度画像解読・AI作問・AI途中式診断）はプレミアムプラン契約後に利用できます。
-              </p>
-              <p className="text-[11px] text-amber-800">
-                無料プランでは1日2回までの基本丸つけ・5問までのプリント作成が使えます。
+                🔒 Gemini AI APIはアドバンス（月額¥480）またはプレミアムプランで利用できます。
               </p>
               {onOpenPlanModal && (
                 <button
@@ -475,7 +472,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   onClick={onOpenPlanModal}
                   className="px-3 py-1.5 rounded-lg bg-[#E63946] text-white text-xs font-bold cursor-pointer"
                 >
-                  7日パス ¥250〜 / プレミアムを見る
+                  プランを見る・開発者コード入力
                 </button>
               )}
             </div>
@@ -521,23 +518,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {saving ? '保存中...' : 'この設定を保存する'}
           </button>
         </div>
-      </div>
-
-      <div className="bg-sky-50 border border-sky-200 rounded-2xl p-5 space-y-2">
-        <h3 className="font-bold text-sky-950 text-sm flex items-center gap-2">
-          <Smartphone className="w-4 h-4 text-sky-600" />
-          iPhone Webアプリ（ホーム画面に追加）の使い方
-        </h3>
-        <ol className="text-xs text-sky-900 space-y-1 list-decimal list-inside leading-relaxed">
-          <li>iPhoneの <strong>Safari</strong> でこのアプリを開きます（同じWi-Fi内なら Mac のIPアドレス <code>:3001</code> で開けます）。</li>
-          <li>画面下の <strong>共有ボタン（□に↑）</strong> をタップし、<strong>「ホーム画面に追加」</strong> を選びます。</li>
-          <li>ホーム画面の「丸つけ先生」アイコンから、普通のiPhoneアプリのように全画面で起動し、カメラでプリントやノートをそのまま撮影できます！</li>
-        </ol>
-      </div>
-
-      <div className="bg-stone-100 rounded-2xl p-4 text-xs text-stone-600 flex items-center gap-2">
-        <Sparkles className="w-4 h-4 text-rose-500 shrink-0" />
-        設定を変更したあと、「今週のプリント」タブで「新しい1週間分を作成」を押すと新しい学年・問題数でプリントを作り直せます。
       </div>
     </form>
   );

@@ -6,7 +6,7 @@ export type PaperSize = 'A4' | 'B5' | 'B4';
 export type TeacherPersona = 'gentle' | 'cool' | 'passionate';
 export type PlanId = 'free' | 'app_pro';
 export type AccountRole = 'student' | 'parent' | 'teacher';
-export type BillingCycle = 'pass_7d' | 'monthly' | 'yearly';
+export type BillingCycle = 'pass_7d' | 'advance' | 'monthly' | 'yearly';
 
 export interface UserAccount {
   id: string;
@@ -16,6 +16,7 @@ export interface UserAccount {
   plan: PlanId;
   billingCycle?: BillingCycle;
   planExpiresAt?: string;
+  promoUnlocked?: boolean;
   createdAt: string;
 }
 export type MistakeTag =

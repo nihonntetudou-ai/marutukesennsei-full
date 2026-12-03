@@ -863,37 +863,35 @@ struct AccountAuthSheet: View {
     }
 }
 
-// MARK: - Apple Pay プラン選択シート（7日短期パス / 月額 / 年額）
+// MARK: - Apple Pay プラン選択シート（7日短期パス / アドバンス / 月額 / 年額 + 開発者コード）
 struct ApplePayPlanSheet: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedCycle: BillingCycle = .pass7d
+    @State private var selectedCycle: BillingCycle = .advance
     @State private var coordinator = ApplePayCoordinator()
+    @State private var promoCodeInput: String = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("iPhoneアプリ限定 プレミアムプラン")
-                            .font(.title3.weight(.black))
-                        Text("無料プランとの違いが一目でわかるフル機能解放プランです。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("プランを選ぶ")
+                        .font(.title3.weight(.black))
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("無料プラン vs プレミアムの違い")
-                            .font(.caption.bold())
-                            .foregroundStyle(Color.redPen)
-                        diffRow(label: "1日の問題数", free: "5問まで", pro: "最大1,000問")
-                        diffRow(label: "丸つけ回数", free: "1日2回まで", pro: "無制限")
-                        diffRow(label: "Gemini AI API", free: "利用不可", pro: "全機能で解放")
-                        diffRow(label: "理解度テスト", free: "3問・正誤のみ", pro: "20問＋途中式1行診断")
-                        diffRow(label: "先生チャット＆類題", free: "ロック", pro: "無制限に使い放題")
-                        diffRow(label: "月間成績表", free: "基本数字のみ", pro: "5教科グラフ・予想点・画像共有")
-                        diffRow(label: "保護者連携", free: "テキスト共有のみ", pro: "リアルタイム連携＆グラフ共有")
+                        HStack {
+                            Text("項目").font(.caption2.bold()).frame(width: 78, alignment: .leading)
+                            Text("無料").font(.caption2.bold()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                            Text("アドバンス").font(.caption2.bold()).foregroundStyle(.blue).frame(maxWidth: .infinity)
+                            Text("プレミアム").font(.caption2.bold()).foregroundStyle(Color.redPen).frame(maxWidth: .infinity)
+                        }
+                        Divider()
+                        diffRow(label: "問題数/日", free: "5問", adv: "30問", pro: "1,000問")
+                        diffRow(label: "丸つけ/日", free: "2回", adv: "15回", pro: "無制限")
+                        diffRow(label: "AI API", free: "×", adv: "○", pro: "○")
+                        diffRow(label: "理解度", free: "3問", adv: "10問+途中式", pro: "20問+途中式")
+                        diffRow(label: "チャット・類題", free: "×", adv: "○", pro: "○")
                     }
                     .padding(12)
                     .officialGlassCard(cornerRadius: 14)
@@ -908,8 +906,15 @@ struct ApplePayPlanSheet: View {
                                     HStack(spacing: 6) {
                                         Text(cycle.title)
                                             .font(.headline.bold())
-                                        if cycle == .pass7d {
-                                            Text("テスト直前に人気")
+                                        if cycle == .advance {
+                                            Text("おトク")
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.blue, in: Capsule())
+                                                .foregroundStyle(.white)
+                                        } else if cycle == .pass7d {
+                                            Text("テスト直前")
                                                 .font(.caption2.bold())
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
@@ -945,6 +950,30 @@ struct ApplePayPlanSheet: View {
                     .frame(height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("開発者コード（月額プラン無料）", systemImage: "ticket.fill")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                        HStack(spacing: 8) {
+                            TextField("コードを入力", text: $promoCodeInput)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.characters)
+                            Button("適用") {
+                                if store.redeemDeveloperCode(promoCodeInput) {
+                                    promoCodeInput = ""
+                                    dismiss()
+                                }
+                            }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.black, in: Capsule())
+                            .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(12)
+                    .officialGlassCard(cornerRadius: 14)
+
                     if store.currentUser.hasActivePro {
                         Button("無料プランに戻す", role: .destructive) {
                             store.cancelProPlan()
@@ -956,7 +985,7 @@ struct ApplePayPlanSheet: View {
                 }
                 .padding(16)
             }
-            .navigationTitle("プラン選択")
+            .navigationTitle("プラン")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -966,19 +995,23 @@ struct ApplePayPlanSheet: View {
         }
     }
 
-    private func diffRow(label: String, free: String, pro: String) -> some View {
+    private func diffRow(label: String, free: String, adv: String, pro: String) -> some View {
         HStack {
             Text(label)
                 .font(.caption2.bold())
-                .frame(width: 96, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
             Text(free)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            Text(adv)
+                .font(.caption2.bold())
+                .foregroundStyle(.blue)
+                .frame(maxWidth: .infinity)
             Text(pro)
                 .font(.caption2.bold())
                 .foregroundStyle(Color.redPen)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(maxWidth: .infinity)
         }
     }
 }

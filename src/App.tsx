@@ -11,7 +11,6 @@ import {
   CheckCircle,
   User,
   Crown,
-  Smartphone,
   ClipboardCheck,
 } from 'lucide-react';
 import {
@@ -74,6 +73,15 @@ export function App() {
 
   useEffect(() => {
     reloadState().catch((err) => console.error(err));
+    const params = new URLSearchParams(window.location.search);
+    const chk = params.get('checkout');
+    if (chk === 'success') {
+      showToast('決済が完了しました！プランが反映されます。');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (chk === 'cancel') {
+      showToast('決済をキャンセルしました');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, []);
 
   const appEnv = detectAppEnvironment();
@@ -124,13 +132,17 @@ export function App() {
   }
 
   const unresolvedWrongCount = state.wrongBank.filter((w) => !w.resolved).length;
-  const access = getEffectiveAccess(state.user?.plan || 'free');
+  const access = getEffectiveAccess(
+    state.user?.plan || 'free',
+    Boolean(state.user?.promoUnlocked),
+    state.user?.billingCycle
+  );
 
   const requireProFeature = (featureName: string, action: () => void) => {
     if (access.tier === 'pro') {
       action();
     } else {
-      showToast(`「${featureName}」はiPhoneアプリ版で解放されます！`);
+      showToast(`「${featureName}」はアドバンス／プレミアムで利用できます`);
       setAccountModalOpen(true);
     }
   };
@@ -312,7 +324,7 @@ export function App() {
                         : 'bg-stone-100 text-stone-600 border border-stone-200'
                     }`}
                   >
-                    {access.tier === 'pro' ? 'アプリ版 PRO' : 'ブラウザ無料版'}
+                    {access.tier === 'pro' ? (access.isAdvance ? 'アドバンス' : 'プレミアム') : '無料版'}
                   </span>
                 </h1>
                 <p className="text-xs text-stone-500">
@@ -414,15 +426,14 @@ export function App() {
 
           {access.tier === 'free' && !freeBannerDismissed && (
             <div className="flex items-center gap-2">
-              <Smartphone className="w-3.5 h-3.5 text-[#E63946] shrink-0" />
               <span className="text-stone-600 hidden sm:inline">
-                ブラウザ無料版（1日5問まで）／ iPhoneアプリ版で1,000問解放
+                スタンダード（無料・1日5問）
               </span>
               <button
                 onClick={() => setAccountModalOpen(true)}
                 className="px-2.5 py-1 rounded-lg bg-[#E63946] text-white font-bold hover:bg-rose-700 cursor-pointer"
               >
-                プランを見る
+                プラン変更・コード入力
               </button>
               <button
                 onClick={() => setFreeBannerDismissed(true)}
@@ -593,7 +604,7 @@ export function App() {
                 <>
                   <p>1. 本サービス「丸つけ先生」は、小中学生の家庭学習・入試対策を支援する学習ツールです。</p>
                   <p>2. AIによる採点・解説は学習支援を目的としており、最終的な確認は学校の教材や解答書とあわせてご活用ください。</p>
-                  <p>3. ブラウザ版は無料版（1日5問まで）として提供され、iPhoneアプリ版では追加の有料プラン（7日短期パス・月額・年額）をご利用いただけます。</p>
+                  <p>3. 無料プランのほか、アドバンス（月額¥480）・プレミアム（7日¥250・月額¥780・年額¥7,800）をご利用いただけます。Web決済はStripe公式暗号化決済で安全に処理されます。</p>
                 </>
               ) : (
                 <>

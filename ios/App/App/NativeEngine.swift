@@ -301,7 +301,13 @@ final class AppStore: ObservableObject {
     }
 
     var maxAllowedDailyProblems: Int {
-        currentUser.hasActivePro ? 1000 : 5
+        guard currentUser.hasActivePro else { return 5 }
+        return currentUser.billingCycle == .advance ? 30 : 1000
+    }
+
+    var dailyGradeLimit: Int {
+        guard currentUser.hasActivePro else { return 2 }
+        return currentUser.billingCycle == .advance ? 15 : 9999
     }
 
     private var gradeQuotaDateKey: String { "marutsuke_grade_date_\(currentUser.id)" }
@@ -316,18 +322,19 @@ final class AppStore: ObservableObject {
     }
 
     var remainingFreeGradesToday: Int {
-        currentUser.hasActivePro ? 9999 : max(0, 2 - todayGradeCount)
+        if dailyGradeLimit >= 9999 { return 9999 }
+        return max(0, dailyGradeLimit - todayGradeCount)
     }
 
     var canGradeToday: Bool {
-        currentUser.hasActivePro || todayGradeCount < 2
+        dailyGradeLimit >= 9999 || todayGradeCount < dailyGradeLimit
     }
 
     private func consumeFreeGradeQuotaIfNeeded() -> Bool {
-        if currentUser.hasActivePro { return true }
+        if dailyGradeLimit >= 9999 { return true }
         let today = PrintPDFService.todayString()
         let cur = todayGradeCount
-        if cur >= 2 { return false }
+        if cur >= dailyGradeLimit { return false }
         UserDefaults.standard.set(today, forKey: gradeQuotaDateKey)
         UserDefaults.standard.set(cur + 1, forKey: gradeQuotaCountKey)
         objectWillChange.send()
@@ -454,6 +461,7 @@ final class AppStore: ObservableObject {
     func activateApplePayPlan(cycle: BillingCycle) {
         currentUser.isPro = true
         currentUser.billingCycle = cycle
+        currentUser.promoUnlocked = false
         if cycle == .pass7d {
             currentUser.planExpiresAt = Calendar.current.date(byAdding: .day, value: 7, to: Date())
         } else {
@@ -463,10 +471,35 @@ final class AppStore: ObservableObject {
         showToast("\(cycle.title)が有効になりました！")
     }
 
+    @discardableResult
+    func redeemDeveloperCode(_ raw: String) -> Bool {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !clean.isEmpty, clean.count <= 64 else {
+            showToast("コードが正しくありません")
+            return false
+        }
+        let digest = SHA256.hash(data: Data(clean.utf8)).map { String(format: "%02x", $0) }.joined()
+        let allowedHashes: Set<String> = [
+            "3168d03bf3eec6e1ba6a75ad46c80ec64ef56ca2e1d9afbba779d124ba8c5f30"
+        ]
+        guard allowedHashes.contains(digest) else {
+            showToast("コードが正しくありません")
+            return false
+        }
+        currentUser.isPro = true
+        currentUser.billingCycle = .monthly
+        currentUser.promoUnlocked = true
+        currentUser.planExpiresAt = nil
+        save()
+        showToast("開発者コードを確認しました！月額プランが無料で有効になりました。")
+        return true
+    }
+
     func cancelProPlan() {
         currentUser.isPro = false
         currentUser.billingCycle = nil
         currentUser.planExpiresAt = nil
+        currentUser.promoUnlocked = false
         if settings.dailyProblemCount > 5 { settings.dailyProblemCount = 5 }
         save()
         showToast("無料プランに変更しました")
@@ -476,8 +509,8 @@ final class AppStore: ObservableObject {
 
     func updateSettings(_ next: StudySettings, newApiKey: String?, clearKey: Bool) {
         var adjusted = next
-        if !currentUser.hasActivePro && adjusted.dailyProblemCount > 5 {
-            adjusted.dailyProblemCount = 5
+        if adjusted.dailyProblemCount > maxAllowedDailyProblems {
+            adjusted.dailyProblemCount = maxAllowedDailyProblems
         }
         settings = adjusted
         currentUser.displayName = adjusted.studentName

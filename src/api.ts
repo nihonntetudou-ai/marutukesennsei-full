@@ -141,6 +141,28 @@ export async function loginWithOAuth(payload: {
   return data;
 }
 
+export async function redeemDeveloperCode(code: string): Promise<{ user: UserAccount; message: string }> {
+  const res = await fastFetch(`${getBaseUrl()}/auth/redeem-code`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ code }),
+  }, 5000);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'コードが正しくありません');
+  return data;
+}
+
+export async function startStripeCheckout(billingCycle: BillingCycle): Promise<{ url: string }> {
+  const res = await fastFetch(`${getBaseUrl()}/billing/checkout`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ billingCycle }),
+  }, 8000);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '決済セッションを開始できませんでした');
+  return data;
+}
+
 export async function logoutAccount(): Promise<void> {
   try {
     await fastFetch(`${getBaseUrl()}/auth/logout`, {

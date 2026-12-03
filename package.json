@@ -4,6 +4,9 @@
   "private": true,
   "description": "丸つけ先生 - 秋田県高校入試対策・AIプリント生成＆自動採点アプリ",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "concurrently \"npm run server\" \"npm run client\"",
     "client": "vite",
