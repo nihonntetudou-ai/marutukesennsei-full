@@ -246,7 +246,7 @@ function createSessionToken(store, userId) {
 
 function sanitizeSettings(settings) {
   const copy = { ...settings };
-  const hasKey = Boolean(copy.geminiApiKey);
+  const hasKey = Boolean(copy.geminiApiKey || process.env.GEMINI_API_KEY);
   copy.geminiApiKey = '';
   copy.hasGeminiApiKey = hasKey;
   return copy;
