@@ -39,7 +39,7 @@ import { SimilarProblemModal } from './components/SimilarProblemModal';
 import { AccountPlanModal } from './components/AccountPlanModal';
 import { UnderstandingTestTab } from './components/UnderstandingTestTab';
 import { DownloadLandingSite } from './components/DownloadLandingSite';
-import { detectAppEnvironment, getEffectiveAccess } from './plans';
+import { detectAppEnvironment, FREE_DEMO_MODE, getEffectiveAccess } from './plans';
 import { getInitialLocalState } from './localEngine';
 
 type TabKey = 'prints' | 'understanding' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
@@ -351,7 +351,13 @@ export function App() {
                         : 'bg-stone-100 text-stone-600 border border-stone-200'
                     }`}
                   >
-                    {access.tier === 'pro' ? (access.isAdvance ? 'アドバンス' : 'プレミアム') : '無料版'}
+                    {FREE_DEMO_MODE
+                      ? '全機能無料'
+                      : access.tier === 'pro'
+                      ? access.isAdvance
+                        ? 'アドバンス'
+                        : 'プレミアム'
+                      : '無料版'}
                   </span>
                 </h1>
                 <p className="text-xs text-stone-500">

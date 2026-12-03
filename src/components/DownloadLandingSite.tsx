@@ -647,12 +647,12 @@ export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpen
         <section id="pricing" className="bg-white/85 border-y border-stone-200/80 py-20 sm:py-28">
           <div className="max-w-6xl mx-auto px-4 space-y-12">
             <div className="text-center space-y-3 max-w-2xl mx-auto">
-              <span className="text-xs font-extrabold text-[#E63946] tracking-wider">PLANS & SECURITY</span>
+              <span className="text-xs font-extrabold text-[#E63946] tracking-wider">FREE DEMO OPEN</span>
               <h2 className="text-2xl sm:text-4xl font-extrabold text-stone-900 font-maru">
-                学習スタイルに合わせて選べる3つのプラン
+                いまなら全機能が完全無料（¥0）で使えます！
               </h2>
               <p className="text-sm text-stone-600">
-                まずは無料プランからスタート。少し多めに解きたい方には月額¥480のアドバンスをご用意しています。
+                現在はデモ公開中のため、アドバンス・プレミアム相当の全機能（1日1,000問・丸つけ無制限・途中式診断・先生チャット・保護者グラフ共有）を登録なし・¥0で体験できます。
               </p>
             </div>
 

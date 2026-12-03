@@ -278,7 +278,10 @@ function authRateLimit(req, res, next) {
   next();
 }
 
+const FREE_DEMO_MODE = process.env.FREE_DEMO_MODE !== 'false';
+
 function isProActive(req, user) {
+  if (FREE_DEMO_MODE) return true;
   if (user?.promoUnlocked === true && user?.plan === 'app_pro') {
     if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
       return Date.now() < new Date(user.planExpiresAt).getTime();

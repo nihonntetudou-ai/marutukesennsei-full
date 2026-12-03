@@ -94,12 +94,28 @@ export interface EffectiveAccess {
   reasonLabel: string;
 }
 
+export const FREE_DEMO_MODE = true;
+
 export function getEffectiveAccess(
   planId: PlanId = 'free',
   promoUnlocked = false,
   billingCycle?: BillingCycle
 ): EffectiveAccess {
   const env = detectAppEnvironment();
+  if (FREE_DEMO_MODE) {
+    return {
+      tier: 'pro',
+      isAdvance: false,
+      isApp: env.isApp,
+      maxDailyProblems: 1000,
+      canUseRedPenChat: true,
+      canUseSimilarGenerator: true,
+      canUseMonthlyAnalytics: true,
+      canUseHandwritingCanvas: true,
+      canUseSchoolNotes: true,
+      reasonLabel: '全機能無料（デモ公開中）',
+    };
+  }
   const isAdvance = billingCycle === 'advance';
 
   if (planId === 'app_pro' && (promoUnlocked || env.isApp)) {

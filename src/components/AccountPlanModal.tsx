@@ -13,7 +13,7 @@ import {
   Heart,
 } from 'lucide-react';
 import { AccountRole, BillingCycle, UserAccount } from '../types';
-import { ADVANCE_PLAN, detectAppEnvironment, EffectiveAccess, PLANS } from '../plans';
+import { ADVANCE_PLAN, detectAppEnvironment, EffectiveAccess, FREE_DEMO_MODE, PLANS } from '../plans';
 import {
   FamilySummaryData,
   fetchFamilySummary,
@@ -229,6 +229,15 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
           {/* ========== プラン画面 ========== */}
           {section === 'plan' && (
             <div className="space-y-5">
+              {FREE_DEMO_MODE && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 font-bold flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    デモ公開中のため、すべての機能（1日1,000問・丸つけ無制限・途中式診断・AI先生チャット・類題・グラフ成績表）が完全無料（¥0）で使えます！
+                  </span>
+                </div>
+              )}
+
               {planError && (
                 <div className="text-xs text-[#E63946] bg-rose-50 border border-rose-200 rounded-xl p-3 font-medium">
                   {planError}
