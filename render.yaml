@@ -3,12 +3,14 @@ services:
     name: marutsuke-sensei
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: rm -f package-lock.json && npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 22.14.0
       - key: DATA_ENCRYPTION_KEY
         generateValue: true
       - key: ALLOWED_ORIGINS
