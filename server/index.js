@@ -594,6 +594,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   print.gradingResults = grading.results;
 
   const wrongTips = [];
+  if (grading.source !== 'requires-ai-api') {
   for (const r of grading.results) {
     if (r.mark === '△' || r.mark === '×') {
       const prob =
@@ -641,8 +642,10 @@ app.post('/api/prints/:id/grade', async (req, res) => {
       }
     }
   }
+  }
 
   // 採点結果を「勉強法・学校ノート」にも自動保存して振り返り・アドバイスに連動
+  if (grading.source !== 'requires-ai-api') {
   const noteId = `grade-note-${print.id}`;
   const noteTitle = wrongTips.length > 0
     ? `【赤ペン振り返り】${print.title}`
@@ -672,6 +675,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     wrongBank: db.wrongBank,
     schoolNotes: db.schoolNotes,
   });
+  }
 
   saveStore(store);
   res.json({

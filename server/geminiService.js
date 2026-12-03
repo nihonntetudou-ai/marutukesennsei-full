@@ -478,97 +478,28 @@ JSON形式で簡潔に返してください：
     }
   }
 
-  // ローカル（デモ/オフライン）赤ペン採点モード（クセ字・汚い字でも内容ベースで高速解読・採点）
-  const qualityMode = simulatedQuality || 'auto';
-  const results = print.problems.map((p, idx) => {
-    if (qualityMode === 'messy' && idx === 0) {
-      return {
-        problemId: p.id,
-        mark: '○',
-        studentAnswerRead: `${p.answer.split('\n')[0].slice(0, 24)}（崩れた文字を文脈から解読）`,
-        reason: '少し字が急いでいましたが、AIがしっかり読み取れました！中身は正解なので「○」です。',
-        isHandwritingIssue: false,
-        redPenTip: '解読OKで正解！次は少し丁寧に書こう',
-      };
-    }
-    if (idx === print.problems.length - 1 && print.problems.length > 1) {
-      return {
-        problemId: p.id,
-        mark: '△',
-        studentAnswerRead: '途中まで記載（単位の書き忘れ / キーワード不足）',
-        reason: '考え方は合っていますが、単位や最後の仕上げが惜しいため「△」にしました！',
-        isHandwritingIssue: qualityMode === 'messy',
-        mistakeTag: '単位・ケアレスミス',
-        redPenTip: '惜しい！単位・最後の形まで書けば○！',
-      };
-    }
-    if (idx === 1 && print.problems.length > 2) {
-      const tag = inferMistakeTag(p, '×', false);
-      const tip =
-        p.subject === '算数・数学'
-          ? '途中の計算・符号を見直そう！'
-          : p.subject === '国語'
-          ? '問題文の条件・漢字のトメハネを確認しよう！'
-          : p.subject === '英語'
-          ? '主語・時制・スペルを確認しよう！'
-          : `「${p.unit}」の重要ポイントを見直そう！`;
-      return {
-        problemId: p.id,
-        mark: '×',
-        studentAnswerRead: `（${p.subject}・${p.unit}の解答に一部誤り）`,
-        reason: `「${p.unit}」をもう一度確認しよう！「その場で類題を解く」ボタンでリベンジできます。`,
-        isHandwritingIssue: false,
-        mistakeTag: tag,
-        redPenTip: tip,
-      };
-    }
-    return {
-      problemId: p.id,
-      mark: '○',
-      studentAnswerRead: p.answer.split('\n')[0].slice(0, 30),
-      reason: 'とてもよくできています！文句なしの正解です。',
-      isHandwritingIssue: false,
-      redPenTip: 'バッチリ！',
-    };
-  });
-
-  const circleCount = results.filter((r) => r.mark === '○').length;
-  const accuracy = results.length > 0 ? Math.round((circleCount / results.length) * 100) : 0;
-  const triangleCount = results.filter((r) => r.mark === '△').length;
-  const hanamaruEarned = accuracy >= 80;
-
-  // 画像上の赤ペンピンポイント座標を生成
-  const redPenAnnotations = results
-    .filter((r) => r.mark !== '○')
-    .slice(0, 4)
-    .map((r, i) => ({
-      id: `pin-${i + 1}`,
-      problemId: r.problemId,
-      xPercent: 25 + ((i * 23) % 55),
-      yPercent: 22 + i * 20,
-      label: r.mark === '△' ? '△ 惜しい！' : '× 要チェック',
-      comment: r.redPenTip || r.reason,
-      type: r.mark === '△' ? 'underline' : 'circle',
-    }));
-
-  const personaKey = settings?.teacherPersona || 'gentle';
-  const overallComment = formatPersonaComment(
-    personaKey,
-    qualityMode === 'messy' ? 'grading_messy' : 'grading_good'
-  );
-  const marginComment = formatPersonaComment(personaKey, 'margin', {
-    accuracy,
-    triangle: triangleCount,
-  });
-
+  // AI API未有効（ブラウザ無料版・未契約時）は画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
   return {
-    source: 'builtin',
-    handwritingQuality: qualityMode === 'messy' ? '汚い・読みにくい' : 'ふつう',
-    overallComment,
-    marginComment,
-    hanamaruEarned,
-    results,
-    redPenAnnotations,
+    source: 'requires-ai-api',
+    hanamaruEarned: false,
+    handwritingQuality: '未解析',
+    overallComment:
+      'ブラウザ無料版では写真内の問題自動認識（Gemini AI API）は利用できません（他の問題にはすり替えません）。',
+    marginComment: '写真AI解読はプレミアムプラン限定です（理解度テストから入力採点できます）',
+    redPenAnnotations: [],
+    results: [
+      {
+        problemId: `img-unverified-${Date.now()}`,
+        detectedQuestion: 'アップロード画像（AI画像解読にはプレミアム課金＋Gemini APIが必要です）',
+        mark: '△',
+        studentAnswerRead: '（ブラウザ無料版では画像認識を停止しています）',
+        reason:
+          '写真に写っている問題を他の問題へ勝手にすり替えないため、AI画像解読が無効な状態では自動採点を行いません。「理解度テスト」タブから途中式・答えを直接入力して採点するか、iPhoneアプリ版（オンデバイスOCR／プレミアムAI解読）をご利用ください。',
+        isHandwritingIssue: false,
+        mistakeTag: '知識・理解不足',
+        redPenTip: 'プレミアムAI解読または理解度テストをご利用ください',
+      },
+    ],
   };
 }
 

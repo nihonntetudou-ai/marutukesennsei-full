@@ -501,139 +501,30 @@ export const localFallbackApi = {
     const pr = ws.weeklyPrints.find((p) => p.id === printId);
     if (!pr) throw new Error('プリントが見つかりません');
 
-    const results: GradingResultItem[] = pr.problems.map((p, idx) => {
-      if (payload.simulatedQuality === 'messy' && idx === 0) {
-        return {
-          problemId: p.id,
-          mark: '○',
-          studentAnswerRead: `${p.answer.slice(0, 22)}（崩れた文字を高速解読）`,
-          reason: `少し字が急いでいましたが、「${p.unit}」の答えをしっかり解読して正解「○」にしました！`,
-          isHandwritingIssue: false,
-          redPenTip: '解読OKで正解！次は少し丁寧に書こう',
-        };
-      }
-      if (idx === pr.problems.length - 1 && pr.problems.length > 1) {
-        return {
-          problemId: p.id,
-          mark: '△',
-          studentAnswerRead: `途中まで記載（${p.unit}の単位・仕上げ惜しい）`,
-          reason: `「${p.unit}」の考え方はバッチリ！単位や最後の仕上げを書けば満点です。`,
-          isHandwritingIssue: false,
-          mistakeTag: '単位・ケアレスミス' as MistakeTag,
-          redPenTip: '惜しい！単位・最後の形を確認！',
-        };
-      }
-      if (idx === 1 && pr.problems.length > 2) {
-        const tag: MistakeTag =
-          p.subject === '算数・数学'
-            ? '計算ミス'
-            : p.subject === '国語'
-            ? '読み落とし'
-            : '知識・理解不足';
-        const tip =
-          p.subject === '算数・数学'
-            ? '途中の計算・符号を見直そう！'
-            : p.subject === '国語'
-            ? '条件・漢字のトメハネを確認しよう！'
-            : p.subject === '英語'
-            ? '主語・時制・スペルを確認しよう！'
-            : `「${p.unit}」の重要ポイントを見直そう！`;
-        return {
-          problemId: p.id,
-          mark: '×',
-          studentAnswerRead: `（${p.subject}・${p.unit}の解答に一部誤り）`,
-          reason: `「${p.unit}」の解き方をもう一度確認しよう！（正解例：${p.answer}）`,
-          isHandwritingIssue: false,
-          mistakeTag: tag,
-          redPenTip: tip,
-        };
-      }
-      return {
-        problemId: p.id,
-        mark: '○',
-        studentAnswerRead: p.answer.slice(0, 24),
-        reason: `「${p.unit}」とてもよくできています！正解です。`,
+    // オフライン・ブラウザ無料版では画像を解析できないため、他の問題（今日のプリント）のダミー結果を絶対に捏造しない
+    const results: GradingResultItem[] = [
+      {
+        problemId: `img-unverified-${Date.now()}`,
+        detectedQuestion: 'アップロード画像（AI画像解読にはプレミアム課金＋Gemini APIが必要です）',
+        mark: '△',
+        studentAnswerRead: '（ブラウザ無料版では画像認識を停止しています）',
+        reason:
+          '写真に写っている問題を他の問題へ勝手にすり替えないため、AI画像解読が無効な状態では自動採点を行いません。「理解度テスト」タブから途中式・答えを直接入力して採点するか、iPhoneアプリ版をご利用ください。',
         isHandwritingIssue: false,
-        redPenTip: 'バッチリ！',
-      };
-    });
+        mistakeTag: '知識・理解不足',
+        redPenTip: 'プレミアムAI解読または理解度テストをご利用ください',
+      },
+    ];
 
-    const circleCount = results.filter((r) => r.mark === '○').length;
-    const acc = results.length > 0 ? Math.round((circleCount / results.length) * 100) : 0;
     pr.status = '採点済み';
     pr.gradedAt = new Date().toISOString();
     if (payload.imageDataUrl) pr.uploadedImageDataUrl = payload.imageDataUrl;
-    pr.handwritingQuality = payload.simulatedQuality === 'messy' ? '汚い・読みにくい' : 'ふつう';
-    pr.hanamaruEarned = acc >= 80;
-    pr.marginComment = `正答率${acc}%！よく頑張りました！`;
-    pr.overallComment = `爆速採点が完了しました（正答率${acc}%）。△と×は復習ストックに保存しました！`;
+    pr.handwritingQuality = undefined;
+    pr.hanamaruEarned = false;
+    pr.marginComment = '写真AI解読はプレミアム限定です（他の問題にはすり替えません）';
+    pr.overallComment = 'ブラウザ無料版では画像認識を行いません。理解度テストから入力採点できます。';
     pr.gradingResults = results;
-    pr.redPenAnnotations = results
-      .filter((r) => r.mark !== '○')
-      .slice(0, 3)
-      .map((r, i) => ({
-        id: `pin-${i + 1}`,
-        problemId: r.problemId,
-        xPercent: 30 + i * 22,
-        yPercent: 28 + i * 20,
-        label: r.mark === '△' ? '△ 惜しい！' : '× 要チェック',
-        comment: r.redPenTip || r.reason,
-        type: r.mark === '△' ? 'underline' : 'circle',
-      }));
-
-    const wrongTips: string[] = [];
-    for (const r of results) {
-      if (r.mark !== '○') {
-        const prob = pr.problems.find((q) => q.id === r.problemId) || {
-          id: r.problemId,
-          subject: '算数・数学' as const,
-          grade: pr.grade,
-          difficulty: pr.difficulty,
-          unit: '画像直接採点',
-          akitaTag: '写真読み取り採点',
-          question: r.detectedQuestion || '画像から読み取った問題',
-          hint: r.redPenTip || '',
-          answer: r.studentAnswerRead,
-          explanation: r.reason,
-          estimatedMinutes: 5,
-        };
-        wrongTips.push(`【${prob.unit}】${r.redPenTip || r.reason}`);
-        ws.wrongBank.unshift({
-          id: `wrong-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          problem: prob,
-          originalPrintId: pr.id,
-          originalDate: pr.dateStr,
-          createdAt: new Date().toISOString(),
-          mark: r.mark,
-          reason: r.reason,
-          isHandwritingIssue: r.isHandwritingIssue,
-          mistakeTag: r.mistakeTag,
-          redPenTip: r.redPenTip,
-          reviewedCount: 0,
-          resolved: false,
-        });
-      }
-    }
-
-    const noteId = `grade-note-${pr.id}`;
-    const autoNote = {
-      id: noteId,
-      createdAt: new Date().toISOString(),
-      subject: pr.problems[0]?.subject || ('算数・数学' as const),
-      title: wrongTips.length > 0 ? `【赤ペン振り返り】${pr.title}` : `【赤ペン満点達成】${pr.title}`,
-      memo: wrongTips.length > 0 ? wrongTips.slice(0, 4).join(' ／ ') : pr.marginComment || '全問正解！',
-      extractedTopics: [pr.grade, '赤ペン採点振り返り'],
-      aiSummary:
-        wrongTips.length > 0
-          ? `今回の採点で ${wrongTips.length} 問の復習ポイントを「まちがい集」とノートに自動保存しました。`
-          : '素晴らしい正答率です！この調子で進めましょう。',
-    };
-    const exNote = ws.schoolNotes.findIndex((n) => n.id === noteId);
-    if (exNote >= 0) {
-      ws.schoolNotes[exNote] = autoNote;
-    } else {
-      ws.schoolNotes.unshift(autoNote);
-    }
+    pr.redPenAnnotations = [];
 
     saveLocalStore(store);
     return {
@@ -641,7 +532,7 @@ export const localFallbackApi = {
       wrongBank: ws.wrongBank,
       schoolNotes: ws.schoolNotes,
       lastAdvice: ws.lastAdvice,
-      source: 'local',
+      source: 'requires-ai-api',
     };
   },
 
