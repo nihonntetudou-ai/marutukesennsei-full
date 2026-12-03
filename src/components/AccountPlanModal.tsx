@@ -273,7 +273,11 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                     </ul>
                   </div>
 
-                  {isFreeActive ? (
+                  {FREE_DEMO_MODE ? (
+                    <div className="w-full py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold text-center">
+                      全機能無料開放中
+                    </div>
+                  ) : isFreeActive ? (
                     <div className="w-full py-2.5 rounded-xl bg-stone-200 text-stone-700 text-xs font-bold text-center">
                       現在のプラン
                     </div>
@@ -317,7 +321,11 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                     </ul>
                   </div>
 
-                  {isAdvanceActive ? (
+                  {FREE_DEMO_MODE ? (
+                    <div className="w-full py-2.5 rounded-xl bg-sky-600 text-white text-xs font-bold text-center">
+                      デモ公開中・無料で利用OK
+                    </div>
+                  ) : isAdvanceActive ? (
                     <div className="w-full py-2.5 rounded-xl bg-sky-600 text-white text-xs font-bold text-center">
                       利用中
                     </div>
