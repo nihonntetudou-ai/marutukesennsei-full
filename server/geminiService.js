@@ -21,6 +21,30 @@ export const PERSONA_PROFILES = {
   },
 };
 
+function safeParseGeminiJson(rawText) {
+  const stripped = String(rawText || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    // 算数・数学の数式（\frac, \times, \div, \sqrt 等）による未エスケープバックスラッシュを自動修復して再パース
+    const startObj = stripped.indexOf('{');
+    const startArr = stripped.indexOf('[');
+    let candidate = stripped;
+    if (startObj !== -1 && (startArr === -1 || startObj < startArr)) {
+      const endObj = stripped.lastIndexOf('}');
+      if (endObj > startObj) candidate = stripped.slice(startObj, endObj + 1);
+    } else if (startArr !== -1) {
+      const endArr = stripped.lastIndexOf(']');
+      if (endArr > startArr) candidate = stripped.slice(startArr, endArr + 1);
+    }
+    const fixedEscapes = candidate.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    return JSON.parse(fixedEscapes);
+  }
+}
+
 function getPersona(settings) {
   return PERSONA_PROFILES[settings?.teacherPersona] || PERSONA_PROFILES.gentle;
 }
@@ -57,7 +81,7 @@ function formatPersonaComment(personaKey, type, context = {}) {
   return '';
 }
 
-async function callGemini(apiKey, parts, expectJson = true, fast = false) {
+async function callGemini(apiKey, parts, expectJson = true, fast = false, visionScan = false) {
   const cleanKey = String(apiKey || '').trim();
   const models = [GEMINI_MODEL, 'gemini-2.0-flash'];
   let lastErr = null;
@@ -65,10 +89,14 @@ async function callGemini(apiKey, parts, expectJson = true, fast = false) {
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`;
     const generationConfig = expectJson
-      ? { responseMimeType: 'application/json', temperature: 0.25 }
-      : { temperature: 0.5 };
-    if (fast && model.startsWith('gemini-2.5')) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      ? { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 8192 }
+      : { temperature: 0.5, maxOutputTokens: 4096 };
+    if (model.startsWith('gemini-2.5')) {
+      if (visionScan) {
+        generationConfig.thinkingConfig = { thinkingBudget: 1024 };
+      } else if (fast) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
     }
     const body = {
       contents: [{ parts }],
@@ -93,17 +121,30 @@ async function callGemini(apiKey, parts, expectJson = true, fast = false) {
     const textPart = [...resParts].reverse().find((p) => typeof p?.text === 'string' && !p.thought) || resParts[0];
     const rawText = String(textPart?.text || '').trim();
     if (!expectJson) return rawText;
-    const stripped = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    return JSON.parse(stripped);
+    return safeParseGeminiJson(rawText);
   }
 
   throw lastErr || new Error('Gemini API error');
 }
 
 function parseDataUrl(dataUrl) {
-  const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl || '');
+  const match = /^data:([^;]*);base64,([\s\S]+)$/.exec(dataUrl || '');
   if (!match) return null;
-  return { mimeType: match[1], data: match[2] };
+  const cleanB64 = match[2].replace(/\s+/g, '');
+  let mimeType = (match[1] || '').toLowerCase();
+  if (!mimeType || mimeType === 'application/octet-stream' || !mimeType.startsWith('image/')) {
+    try {
+      const head = Buffer.from(cleanB64.slice(0, 32), 'base64');
+      if (head[0] === 0x89 && head[1] === 0x50) mimeType = 'image/png';
+      else if (head[0] === 0xff && head[1] === 0xd8) mimeType = 'image/jpeg';
+      else if (head.toString('ascii', 4, 12).includes('ftyp')) mimeType = 'image/heic';
+      else mimeType = 'image/jpeg';
+    } catch {
+      mimeType = 'image/jpeg';
+    }
+  }
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  return { mimeType, data: cleanB64 };
 }
 
 export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank }) {
@@ -377,54 +418,76 @@ export async function gradeUploadedPrint({ print, imageDataUrl, settings, simula
         .map((p, i) => `Q${i + 1} (id: ${p.id}) [${p.subject}/${p.unit}] 問題: ${p.question} ／ 正解: ${p.answer}`)
         .join('\n');
 
-      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（または手書きキャンバス）の解答画像を、**汚い文字・崩れた字・薄い字でも文脈から最大限解読して爆速で赤ペン採点**してください。
+      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（またはノート・手書きキャンバス）の解答画像を、**画像の隅から隅まで全問スキャンし、汚い文字・縦書き・崩れた字でも文脈から最大限解読して赤ペン採点**してください。
 【先生のキャラクター設定】
 ${persona.name}：${persona.toneInstruction}
 
-【最重要ルール（他の問題と混同しない）】
-- アップロードされた画像は、下の「参考プリント」とは**別の問題（学校のプリント・塾の問題・別日のプリント・手書きの計算式）**である可能性があります。
-- まず画像内に実際に書かれている問題・数式・解答を読み取ってください。
-- 画像の問題が参考プリントと一致する場合は \`matchesReferencePrint: true\` にし、該当する \`problemId\` を使ってください。
-- 画像内に別の問題が書かれている場合は、**絶対に参考プリントの問題に置き換えず**、\`matchesReferencePrint: false\` にして、画像に書かれている問題文そのもの（\`detectedQuestion\`）に対して正誤判定と解説を行ってください。
+【最重要ルール①：全問・全小問を1問残らず個別に認識すること（絶対に1問だけにまとめない！）】
+- **国語のプリント（縦書き＝右から左へ進む段組み、漢字の読み書きテストの①②③…枠、言葉のきまり、文章読解の問一・問二・(1)(2)・ア・イ・ウ・傍線部問題など）**や、**算数・数学のプリント（計算小問①②③…、筆算、分数・小数、虫食い算□、図形の角度・面積・体積、グラフ・表、文章題の式と答え）**など、複数の設問があるプリントでは、**絶対に大問1つにまとめたり最初の1問だけで止めたりしないでください！**
+- 画像の上下左右・右段〜左段まで全体を走査し、見つけた**すべての設問・小問・枝番・計算枠・漢字枠を「1問＝results配列の1要素」として漏れなく全問分割**して出力してください。
+  - 例：「次の計算をしなさい」の下に(1)〜(6)があれば \`results\` に **6件すべて** を個別に出力する。
+  - 例：「次のカタカナを漢字に直しなさい」の下に①〜⑧があれば \`results\` に **8件すべて** を個別に出力する。
+- **算数・数学の特別認識ルール**：
+  - 上下2段に書かれた手書き分数（例：上に2、下に5）は \`2/5\`、帯分数は \`1と2/3\` のように正確に読み取ってください。
+  - **ひっ算（筆算）**は、上の問題部分と一番下の答えの段を区別し、途中の繰り上がり・繰り下がりの小さなメモ数字を答えと誤認しないでください。
+  - 図形の中に書き込まれた角度・長さや、四角枠（□）・カッコ内の穴埋め解答も漏れなく読み取ってください。
+  - **【厳守】JSONエラー防止のため、LaTeX記法（\`\\frac\` や \`\\times\` や \`\\div\` などのバックスラッシュ \`\\\`）は絶対に使わず、通常の文字（\`2/3\`、\`×\`、\`÷\`、\`√\`、\`x²\`、\`□\`）だけで書いてください！**
+- 生徒が空欄（未記入）にしている問題も飛ばさず、\`studentAnswerRead: "（未記入）"\`、\`mark: "×"\` として \`results\` に含めてください。
 
-【詳細判定ロジック（汚い文字でもしっかり採点）】
-1. **汚い文字・クセ字・薄い文字の解読**: 問題文と正解の文脈を使って、乱雑な手書き数字・漢字・英語でも最大限読み取ってください。文字が汚くても中身が合っていれば**「◯（正解）」**にし、字のアドバイスだけを添えてください。
-2. **◯（正解）**: 完全正解、許容される別解、または文字は汚いが正解と解読できたもの。
-3. **△（惜しい・部分点）**: 単位の書き忘れ、英単語の1文字スペルミス、記述の部分不足、またはどうしても1文字も判読できない箇所（判読不能時のみ isHandwritingIssue を true）。
-4. **×（不正解）**: 解読した上で計算ミス・公式誤用・誤答のもの。
-5. すべての △・× に必ず mistakeTag（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与。
-6. 画像上の指摘位置（xPercent: 10〜90, yPercent: 10〜90）を redPenAnnotations に入れてください。
+【最重要ルール②：他の問題と混同しない】
+- 画像が下の「参考：選択中プリントの問題一覧」と**完全に同じプリント**である場合のみ \`matchesReferencePrint: true\` にし、該当する \`problemId\` を使ってください。
+- 学校の国語プリント・漢字プリント・市販問題集・ノートなど、少しでも参考プリントと異なる問題が含まれる場合や問題数が異なる場合は、**必ず \`matchesReferencePrint: false\`** にして、画像に実際に書かれているすべての問題をそのまま全問採点してください。
+
+【詳細判定ロジック】
+1. **汚い文字・クセ字・縦書き文字の解読**: 文脈から最大限読み取り、内容（漢字のとめ・はね・送り仮名・記述の要点など）が合っていれば**「○」**にしてください。
+2. **○（正解）**: 完全正解、または許容される別解・記述。
+3. **△（惜しい・部分点）**: 送り仮名ミス、漢字の細かいトメ・ハネ違い、記述の要素不足、単位抜け、判読困難箇所。
+4. **×（不正解）**: 誤答または未記入。
+5. すべての △・× に \`mistakeTag\`（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与。
+6. 各問題に必ず \`detectedSubject\`（「国語」「算数・数学」「英語」「理科」「社会」のいずれか）を入れてください。
 
 【参考：選択中プリントの問題一覧】
 ${problemListText}
 
-JSON形式で簡潔に返してください：
+JSON形式で全問漏れなく返してください（画像に5問あればresultsも5件、10問あれば10件すべて入れること）：
 {
-  "matchesReferencePrint": true,
+  "matchesReferencePrint": false,
   "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
   "overallComment": "総評（選択された先生キャラクターの口調）",
   "marginComment": "プリント余白の赤ペン一言コメント（35字以内）",
   "results": [
     {
-      "problemId": "問題のid",
-      "detectedQuestion": "画像に実際に書かれていた問題文",
-      "mark": "○ | △ | ×",
-      "studentAnswerRead": "解読した生徒の解答",
-      "reason": "採点理由（先生口調・簡潔に）",
+      "problemId": "q-1",
+      "detectedSubject": "国語",
+      "detectedQuestion": "問一 (1) 傍線部①の漢字の読み（または問題文）",
+      "mark": "○",
+      "studentAnswerRead": "解読した生徒の解答1",
+      "reason": "採点理由",
       "isHandwritingIssue": false,
-      "mistakeTag": "計算ミス | 単位・ケアレスミス | 読み落とし | 知識・理解不足",
-      "redPenTip": "赤ペン添削の短い一言"
+      "mistakeTag": "読み落とし",
+      "redPenTip": "赤ペン添削の一言"
+    },
+    {
+      "problemId": "q-2",
+      "detectedSubject": "国語",
+      "detectedQuestion": "問一 (2) 傍線部②の漢字の書き取り（または問題文）",
+      "mark": "×",
+      "studentAnswerRead": "解読した生徒の解答2",
+      "reason": "採点理由",
+      "isHandwritingIssue": false,
+      "mistakeTag": "知識・理解不足",
+      "redPenTip": "赤ペン添削の一言"
     }
   ],
   "redPenAnnotations": [
     {
       "id": "pin-1",
-      "problemId": "問題のid",
+      "problemId": "q-2",
       "xPercent": 55,
       "yPercent": 35,
       "label": "ここをチェック！",
       "comment": "指摘内容",
-      "type": "circle | underline | pin"
+      "type": "circle"
     }
   ]
 }`;
@@ -436,17 +499,20 @@ JSON形式で簡潔に返してください：
           { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
         ],
         true,
+        false,
         true
       );
 
-      if (aiResult && Array.isArray(aiResult.results)) {
-        const normalizedResults =
-          aiResult.matchesReferencePrint === false
-            ? aiResult.results.map((r, idx) => ({
-                ...r,
-                problemId: `img-${idx}-${Date.now()}`,
-              }))
-            : print.problems.map((prob, idx) => {
+      if (aiResult && Array.isArray(aiResult.results) && aiResult.results.length > 0) {
+        const useDirectImageQuestions =
+          aiResult.matchesReferencePrint === false || aiResult.results.length > print.problems.length;
+        const normalizedResults = useDirectImageQuestions
+          ? aiResult.results.map((r, idx) => ({
+              ...r,
+              problemId: `img-${idx + 1}-${Date.now()}`,
+              detectedSubject: r.detectedSubject || '国語',
+            }))
+          : print.problems.map((prob, idx) => {
                 const hit =
                   aiResult.results.find((r) => r.problemId === prob.id) ||
                   aiResult.results[idx];

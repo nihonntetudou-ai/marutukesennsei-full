@@ -47,6 +47,7 @@ const ENC_KEY = getEncryptionKey();
 
 const DEFAULT_SETTINGS = {
   studentName: '学習者',
+  targetPrefecture: '秋田県',
   grade: '小5',
   difficulty: '基礎',
   dailyTargetMinutes: 60,
@@ -255,7 +256,7 @@ function sanitizeSettings(settings) {
 function isValidImageDataUrl(val) {
   if (!val) return true;
   if (typeof val !== 'string') return false;
-  return /^data:image\/(png|jpeg|jpg|webp|gif|heic|heif|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(val);
+  return /^data:(image\/[a-z0-9.+-]+|application\/octet-stream)?;?base64,[A-Za-z0-9+/=\s]+$/i.test(val);
 }
 
 function findPrintFlexible(weeklyPrints = [], rawId = '') {
@@ -917,10 +918,12 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   if (grading.source !== 'requires-ai-api') {
   for (const r of grading.results) {
     if (r.mark === '△' || r.mark === '×') {
+      const validSubjs = ['国語', '算数・数学', '英語', '理科', '社会'];
+      const detectedSubj = validSubjs.includes(r.detectedSubject) ? r.detectedSubject : '国語';
       const prob =
         print.problems.find((p) => p.id === r.problemId) || {
           id: r.problemId,
-          subject: '算数・数学',
+          subject: detectedSubj,
           grade: print.grade,
           difficulty: print.difficulty,
           unit: '画像直接採点',

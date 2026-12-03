@@ -298,14 +298,11 @@ export async function gradePrint(
     );
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      if (res.status === 403 && errData.error) {
-        throw new Error(errData.error);
-      }
-      throw new Error(errData.error || '採点エラー');
+      throw Object.assign(new Error(errData.error || '採点エラー'), { isHttp: true });
     }
     return res.json();
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('無料プラン')) {
+  } catch (err: unknown) {
+    if ((err as { isHttp?: boolean })?.isHttp) {
       throw err;
     }
     return localFallbackApi.gradePrint(printId, payload);

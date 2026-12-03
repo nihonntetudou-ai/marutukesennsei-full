@@ -361,7 +361,7 @@ export function App() {
                   </span>
                 </h1>
                 <p className="text-xs text-stone-500">
-                  秋田県高校入試・模試連動 ／ {state.settings.grade}（{state.settings.difficulty}）
+                  {state.settings.targetPrefecture || '秋田県'}高校入試・模試連動 ／ {state.settings.grade}（{state.settings.difficulty}）
                 </p>
               </div>
             </div>
@@ -563,6 +563,10 @@ export function App() {
             settings={state.settings}
             loading={adviceLoading}
             onRefreshAdvice={handleRefreshAdvice}
+            onSelectPrefecture={(prefName) => {
+              handleSaveSettings({ ...state.settings, targetPrefecture: prefName });
+              showToast(`対策地域を「${prefName}」に変更しました！`);
+            }}
           />
         )}
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Save, Bell, KeyRound, GraduationCap, CheckCircle2, FileText, UserCheck } from 'lucide-react';
 import { Difficulty, GradeLevel, PaperSize, StudySettings, Subject, TeacherPersona } from '../types';
+import { PREFECTURE_EXAMS } from '../prefectureExams';
 
 const PERSONAS: { value: TeacherPersona; label: string; sample: string }[] = [
   { value: 'gentle', label: '褒めて伸ばす優しい先生', sample: '「よく頑張りました！次はここだけ直そうね」' },
@@ -105,6 +106,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) => setForm({ ...form, studentName: e.target.value })}
                 className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-700 mb-1">
+                志望・対策する都道府県（全国47都道府県対応）
+              </label>
+              <select
+                value={form.targetPrefecture || '秋田県'}
+                onChange={(e) => setForm({ ...form, targetPrefecture: e.target.value })}
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm bg-white"
+              >
+                {PREFECTURE_EXAMS.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}（{p.scoreSystem}）
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>

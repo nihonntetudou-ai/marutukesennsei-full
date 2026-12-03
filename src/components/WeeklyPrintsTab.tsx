@@ -85,7 +85,7 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-rose-600 mb-1">
               <Sparkles className="w-4 h-4" />
-              秋田県高校入試・模試ベース 逆算カリキュラム
+              {settings.targetPrefecture || '秋田県'}高校入試・模試ベース 逆算カリキュラム
             </div>
             <h2 className="text-xl font-bold text-stone-900 font-maru">
               今週の毎日プリント（7日分）
@@ -248,7 +248,7 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
                 </div>
                 <div style={{ textAlign: 'right', fontSize: 12, color: '#555', flexShrink: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 13 }}>{dateLabel}</div>
-                  <div>秋田県高校入試対策</div>
+                  <div>{settings.targetPrefecture || '秋田県'}高校入試対策</div>
                 </div>
               </div>
 

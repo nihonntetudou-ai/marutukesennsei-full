@@ -124,7 +124,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
         if (typeof reader.result !== 'string') return;
         const img = new Image();
         img.onload = () => {
-          const maxDim = 1100;
+          const maxDim = 1800;
           let { width, height } = img;
           if (width > maxDim || height > maxDim) {
             const scale = maxDim / Math.max(width, height);
@@ -139,8 +139,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
             resolve(reader.result as string);
             return;
           }
+          // 透過PNGのスクショ等でも文字が黒く潰れないよう必ず白背景を敷いてから描画
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
+          resolve(canvas.toDataURL('image/jpeg', 0.88));
         };
         img.onerror = () => resolve(reader.result as string);
         img.src = reader.result;
@@ -269,19 +272,19 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                       })}
                     </div>
                     <label className="mt-2 block text-center text-xs text-emerald-700 font-semibold cursor-pointer hover:underline">
-                      <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                      <input type="file" accept="image/*,.heic,.heif" onChange={handleFileChange} className="hidden" />
                       別の写真を選び直す
                     </label>
                   </div>
                 ) : (
                   <label className="border-2 border-dashed border-stone-300 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#E63946] hover:bg-rose-50/20 transition min-h-[240px]">
-                    <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                    <input type="file" accept="image/*,.heic,.heif" onChange={handleFileChange} className="hidden" />
                     <Upload className="w-10 h-10 text-stone-400 mb-2" />
                     <p className="text-sm font-semibold text-stone-700">
                       ここをクリックしてプリント写真を選択
                     </p>
                     <p className="text-xs text-stone-400 mt-1">
-                      iPhone・スマホカメラ撮影 / JPG / PNG 対応
+                      iPhone・スマホカメラ撮影 / JPG / PNG / HEIC 対応
                     </p>
                   </label>
                 )}
@@ -406,9 +409,10 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               <div className="space-y-3">
                 {print.gradingResults.map((res, idx) => {
                   const prob = print.problems.find((p) => p.id === res.problemId);
+                  const resolvedSubj = prob?.subject || res.detectedSubject || '国語';
                   const displayProb: ProblemItem = prob || {
                     id: res.problemId,
-                    subject: '算数・数学',
+                    subject: resolvedSubj,
                     grade: print.grade,
                     difficulty: print.difficulty,
                     unit: '画像から読み取った問題',
@@ -431,7 +435,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                             <div className="font-bold text-sm text-stone-900">
                               {prob
                                 ? `問${idx + 1} [${prob.subject}] ${prob.unit}`
-                                : `問${idx + 1}（画像から読み取った問題）`}
+                                : `問${idx + 1} [${resolvedSubj}] 画像から読み取った問題`}
                             </div>
                             <p className="text-xs text-stone-600 mt-0.5 line-clamp-2">
                               {res.detectedQuestion || displayProb.question}

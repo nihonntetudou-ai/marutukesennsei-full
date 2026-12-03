@@ -52,6 +52,7 @@ export interface RedPenAnnotation {
 
 export interface GradingResultItem {
   problemId: string;
+  detectedSubject?: Subject;
   detectedQuestion?: string;
   mark: MarkStatus;
   studentAnswerRead: string;
@@ -113,6 +114,7 @@ export type MathStyleMode = 'balanced' | 'calc_focus' | 'word_focus';
 
 export interface StudySettings {
   studentName: string;
+  targetPrefecture?: string;
   grade: GradeLevel;
   difficulty: Difficulty;
   dailyTargetMinutes: number;
