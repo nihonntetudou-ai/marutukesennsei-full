@@ -12,6 +12,7 @@ import {
   User,
   Crown,
   ClipboardCheck,
+  Download,
 } from 'lucide-react';
 import {
   createSchoolNote,
@@ -37,6 +38,7 @@ import { TeacherChatModal } from './components/TeacherChatModal';
 import { SimilarProblemModal } from './components/SimilarProblemModal';
 import { AccountPlanModal } from './components/AccountPlanModal';
 import { UnderstandingTestTab } from './components/UnderstandingTestTab';
+import { DownloadLandingSite } from './components/DownloadLandingSite';
 import { detectAppEnvironment, getEffectiveAccess } from './plans';
 import { getInitialLocalState } from './localEngine';
 
@@ -55,6 +57,17 @@ export function App() {
   const [similarTarget, setSimilarTarget] = useState<ProblemItem | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [freeBannerDismissed, setFreeBannerDismissed] = useState(false);
+  const [showLandingSite, setShowLandingSite] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const env = detectAppEnvironment();
+    if (env.isApp) return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('mode') === 'app' || params.get('checkout')) return false;
+    if (window.location.pathname === '/download' || window.location.pathname === '/site') {
+      return true;
+    }
+    return sessionStorage.getItem('marutsuke_web_entered') !== '1';
+  });
   const [generating, setGenerating] = useState(false);
   const [adviceLoading, setAdviceLoading] = useState(false);
   const [reminderBanner, setReminderBanner] = useState<string | null>(null);
@@ -278,6 +291,20 @@ export function App() {
   const formatTimer = (sec: number) =>
     `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
+  if (showLandingSite) {
+    return (
+      <DownloadLandingSite
+        onOpenWebApp={() => {
+          sessionStorage.setItem('marutsuke_web_entered', '1');
+          if (window.location.pathname !== '/') {
+            window.history.replaceState({}, '', '/');
+          }
+          setShowLandingSite(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen text-stone-800 flex flex-col">
       {/* トースト通知 */}
@@ -333,13 +360,25 @@ export function App() {
               </div>
             </div>
 
-            <button
-              onClick={() => setAccountModalOpen(true)}
-              className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold cursor-pointer"
-            >
-              <User className="w-3.5 h-3.5 text-[#E63946]" />
-              {state.user?.id === 'guest' ? 'ログイン/プラン' : state.user?.displayName}
-            </button>
+            <div className="md:hidden flex items-center gap-1.5">
+              {!appEnv.isApp && (
+                <button
+                  type="button"
+                  onClick={() => setShowLandingSite(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#E63946] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  アプリDL
+                </button>
+              )}
+              <button
+                onClick={() => setAccountModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold cursor-pointer"
+              >
+                <User className="w-3.5 h-3.5 text-[#E63946]" />
+                {state.user?.id === 'guest' ? 'ログイン/プラン' : state.user?.displayName}
+              </button>
+            </div>
           </div>
 
           <div className="hidden md:flex items-center gap-2">
@@ -376,6 +415,17 @@ export function App() {
                 );
               })}
             </nav>
+
+            {!appEnv.isApp && (
+              <button
+                type="button"
+                onClick={() => setShowLandingSite(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-[#E63946] cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>スマホアプリ</span>
+              </button>
+            )}
 
             <button
               onClick={() => setAccountModalOpen(true)}

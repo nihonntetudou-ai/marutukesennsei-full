@@ -16,6 +16,7 @@ import {
   gradeUploadedPrint,
 } from './geminiService.js';
 import { generateProblemsFromTemplates } from './problemGenerator.js';
+import { generateQrSvg } from './qr.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -377,6 +378,113 @@ app.use(
 // ヘルスチェック（公開・デプロイ死活監視用）
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'marutsuke-sensei', timestamp: new Date().toISOString() });
+});
+
+// ================= スマホアプリ ダウンロード配信 API =================
+
+function resolveSafePublicOrigin(req) {
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001')
+    .split(',')[0]
+    .trim()
+    .replace(/[^a-zA-Z0-9.:-]/g, '');
+  const isHttps =
+    String(req.headers['x-forwarded-proto'] || '').includes('https') ||
+    (process.env.NODE_ENV === 'production' && !reqHost.startsWith('localhost'));
+  return `${isHttps ? 'https' : 'http'}://${reqHost}`;
+}
+
+app.get('/api/download/info', (_req, res) => {
+  res.json({
+    iosStoreUrl: process.env.IOS_APP_DOWNLOAD_URL || '',
+    androidApkUrl: process.env.ANDROID_APP_DOWNLOAD_URL || '',
+  });
+});
+
+app.get('/api/download/qr.svg', (req, res) => {
+  try {
+    const targetUrl = `${resolveSafePublicOrigin(req)}/`;
+    const svg = generateQrSvg(targetUrl);
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.send(svg);
+  } catch {
+    res.status(500).send('QR generation error');
+  }
+});
+
+app.get('/api/download/marutsuke-sensei.mobileconfig', (req, res) => {
+  const appUrl = `${resolveSafePublicOrigin(req)}/?mode=app`;
+  const iconPath = path.join(ROOT_DIR, 'public', 'icons', 'apple-touch-icon.png');
+  const distIconPath = path.join(ROOT_DIR, 'dist', 'icons', 'apple-touch-icon.png');
+  let iconBase64 = '';
+  try {
+    const p = fs.existsSync(iconPath) ? iconPath : distIconPath;
+    if (fs.existsSync(p)) {
+      iconBase64 = fs.readFileSync(p).toString('base64');
+    }
+  } catch {}
+
+  const xmlEscape = (s) =>
+    String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const mobileconfig = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>FullScreen</key>
+      <true/>
+      <key>IsRemovable</key>
+      <true/>
+      <key>Label</key>
+      <string>丸つけ先生</string>
+      <key>PayloadDescription</key>
+      <string>丸つけ先生 ホーム画面アプリ</string>
+      <key>PayloadDisplayName</key>
+      <string>丸つけ先生</string>
+      <key>PayloadIdentifier</key>
+      <string>jp.marutsuke.sensei.webclip</string>
+      <key>PayloadType</key>
+      <string>com.apple.webClip.managed</string>
+      <key>PayloadUUID</key>
+      <string>7A4B9C12-51DB-456C-BAF1-185A6065E2FD</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>Precomposed</key>
+      <true/>
+      <key>URL</key>
+      <string>${xmlEscape(appUrl)}</string>${
+        iconBase64
+          ? `
+      <key>Icon</key>
+      <data>${iconBase64}</data>`
+          : ''
+      }
+    </dict>
+  </array>
+  <key>PayloadDescription</key>
+  <string>「丸つけ先生」をiPhone・iPadのホーム画面にフルスクリーンアプリとして追加します。</string>
+  <key>PayloadDisplayName</key>
+  <string>丸つけ先生 アプリ</string>
+  <key>PayloadIdentifier</key>
+  <string>jp.marutsuke.sensei.profile</string>
+  <key>PayloadOrganization</key>
+  <string>丸つけ先生</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>9E1F3A44-51DB-456C-BAF1-185A6065E2FE</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>`;
+
+  res.setHeader('Content-Type', 'application/x-apple-aspen-config; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="marutsuke-sensei.mobileconfig"');
+  res.send(mobileconfig);
 });
 
 // ================= アカウント・プラン API =================

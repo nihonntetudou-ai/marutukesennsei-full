@@ -1,9 +1,9 @@
-const CACHE_NAME = 'marutsuke-sensei-v3';
-const STATIC_ASSETS = ['/', '/index.html'];
+const CACHE_NAME = 'marutsuke-sensei-v5';
+const STATIC_ASSETS = ['/?mode=app', '/manifest.json', '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -19,29 +19,46 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') return;
+
   if (request.url.includes('/api/')) {
-    // API: network-first
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  // HTMLページ遷移は常に最新を優先（オフライン時のみキャッシュ）
+  if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
-    );
-  } else {
-    // Static: cache-first
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        const fetchPromise = fetch(request).then((response) => {
+      fetch(request)
+        .then((response) => {
           if (response && response.status === 200) {
             const clone = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
           }
           return response;
-        }).catch(() => cached);
-        return cached || fetchPromise;
-      })
+        })
+        .catch(() => caches.match(request) || caches.match('/?mode=app'))
     );
+    return;
   }
+
+  // 静的アセット
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      const fetchPromise = fetch(request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => cached);
+      return cached || fetchPromise;
+    })
+  );
 });
 
-// Push notification for reminders
 self.addEventListener('push', (event) => {
   const data = event.data?.json() || {};
   event.waitUntil(

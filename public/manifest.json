@@ -1,23 +1,24 @@
 {
+  "id": "/?mode=app",
   "name": "丸つけ先生",
   "short_name": "丸つけ先生",
-  "description": "秋田県高校入試対策・AIプリント自動生成＆自動採点アプリ",
-  "start_url": "/",
+  "description": "毎日の5教科プリント作成・AI赤ペン採点・途中式チェックアプリ",
+  "start_url": "/?mode=app",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#fafaf9",
-  "theme_color": "#e11d48",
+  "background_color": "#faf7f2",
+  "theme_color": "#E63946",
   "lang": "ja",
   "categories": ["education"],
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
-  "screenshots": [],
   "shortcuts": [
-    { "name": "今週のプリント", "url": "/?tab=prints", "description": "毎日プリントを開く" },
-    { "name": "まちがい直し", "url": "/?tab=wrong", "description": "まちがい直し問題集" },
-    { "name": "採点する", "url": "/?tab=prints&action=grade", "description": "プリント写真を撮って採点" }
+    { "name": "今週のプリント", "url": "/?mode=app&tab=prints", "description": "毎日プリントを開く" },
+    { "name": "まちがい直し", "url": "/?mode=app&tab=wrong", "description": "まちがい直し問題集" },
+    { "name": "丸つけ採点", "url": "/?mode=app&tab=prints&action=grade", "description": "写真を撮って採点" }
   ]
 }
