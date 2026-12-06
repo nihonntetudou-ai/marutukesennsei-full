@@ -507,9 +507,9 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
 
   const fullNorm = normalizeOcrMath(ocrText);
   const matchesSelectedPrint = (print.problems || []).some((p) => {
-    const ans = normalizeOcrMath(p.answer || '');
+    const qHead = normalizeOcrMath((p.question || '').split('\n')[0]).slice(0, 8);
     const unit = normalizeOcrMath((p.unit || '').replace(/【.*?】/g, ''));
-    return (ans && fullNorm.includes(ans)) || (unit.length >= 2 && fullNorm.includes(unit));
+    return (qHead.length >= 6 && fullNorm.includes(qHead)) || (unit.length >= 3 && fullNorm.includes(unit));
   });
 
   const results = [];

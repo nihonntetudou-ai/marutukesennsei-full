@@ -1128,7 +1128,11 @@ final class AppStore: ObservableObject {
             let detectedMathResults = evaluateMathLines(ocrLines)
             let matchesSelectedPrint = target.problems.contains { prob in
                 let key = prob.unit.replacingOccurrences(of: "【学校連動】", with: "")
-                return !ocrJoined.isEmpty && (ocrJoined.contains(prob.answer) || (!key.isEmpty && ocrJoined.contains(key)))
+                let qHead = String(prob.question.components(separatedBy: .newlines).first ?? "").prefix(8)
+                return !ocrJoined.isEmpty && (
+                    (qHead.count >= 6 && ocrJoined.contains(qHead)) ||
+                    (key.count >= 3 && ocrJoined.contains(key))
+                )
             }
 
             if !detectedMathResults.isEmpty && !matchesSelectedPrint {
