@@ -153,7 +153,7 @@ enum PrintPDFService {
                     .font: UIFont.systemFont(ofSize: 9.5),
                     .foregroundColor: UIColor.darkGray,
                 ]
-                NSString(string: "秋田県高校入試対策 ／ \(settings.schoolName) \(settings.grade.rawValue) \(settings.className)  氏名：\(settings.studentName)      てん：      / \(pr.problems.count * 10)").draw(
+                NSString(string: "\(settings.targetExam.examTitle) ／ \(settings.schoolName) \(settings.grade.rawValue) \(settings.className)  氏名：\(settings.studentName)      てん：      / \(pr.problems.count * 10)").draw(
                     in: CGRect(x: margin + 12, y: y + 29, width: contentW - 24, height: 16),
                     withAttributes: subAttrs
                 )
@@ -764,12 +764,12 @@ final class AppStore: ObservableObject {
         let subjStr = activeSubjs.map(\.rawValue).joined(separator: "、")
         let createPrompt = """
         あなたは「丸つけ先生」のAI問題作成講師です。
-        学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
+        対象試験:\(settings.targetExam.examTitle) / 学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
         教科バランス方針:\(settings.subjectBalance.rawValue)
         算数・数学の出題スタイル:\(settings.mathStyle.rawValue)
         7日分の完全オリジナル問題を作成してください。
         【厳守】7日間の全問題で同じ問題・酷似した重複は絶対禁止です。1問ごとに異なる数値・題材で作ってください。
-        JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"入試対策タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
+        JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"\(settings.targetExam.tagPrefix)対策タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
         """
         let rawCreate = try await callGeminiJSON(prompt: createPrompt, apiKey: apiKey)
         let decodedDays = try JSONDecoder().decode([AIWeekDayDTO].self, from: rawCreate)
@@ -883,7 +883,7 @@ final class AppStore: ObservableObject {
             let pair = kanjiPool[seq % kanjiPool.count]
             return ProblemItem(
                 id: id, subject: .japanese, grade: grade, difficulty: difficulty,
-                unit: "漢字・語彙確認", akitaTag: "秋田県入試・漢字基礎",
+                unit: "漢字・語彙確認", akitaTag: "入試・漢字基礎",
                 question: "（Day\(dayIndex)演習\(seq)）次のカタカナを正しい漢字に直しなさい。\n「\(pair.0)を大切にして取り組む。」",
                 hint: "止め・はね・はらいに注意しよう。",
                 answer: pair.1,
@@ -897,7 +897,7 @@ final class AppStore: ObservableObject {
             let act = acts[(seq / names.count) % acts.count]
             return ProblemItem(
                 id: id, subject: .english, grade: grade, difficulty: difficulty,
-                unit: grade.isElementary ? "小学基礎英語" : "英文法・英作文", akitaTag: "秋田県入試・英語基礎",
+                unit: grade.isElementary ? "小学基礎英語" : "英文法・英作文", akitaTag: "入試・英語基礎",
                 question: grade.isElementary
                     ? "（Day\(dayIndex)）次の英語を読んで日本語にしなさい。\n\"\(n) \(act.0) every day.\""
                     : "（Day\(dayIndex)）次の日本文を英語にしなさい。\n「\(n)は毎日\(act.1)。」",
@@ -912,7 +912,7 @@ final class AppStore: ObservableObject {
             let v = Double(r) * amp
             return ProblemItem(
                 id: id, subject: .science, grade: grade, difficulty: difficulty,
-                unit: grade.isElementary ? "実験と観察" : "電流とオームの法則", akitaTag: "秋田県入試・理科計算＆考察",
+                unit: grade.isElementary ? "実験と観察" : "電流とオームの法則", akitaTag: "入試・理科計算＆考察",
                 question: grade.isElementary
                     ? "（Day\(dayIndex)演習\(seq)）水溶液の性質を調べるリトマス紙で、青色から赤色に変わる水溶液は何性ですか。"
                     : "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したときの電圧は何Vですか。",
@@ -931,11 +931,11 @@ final class AppStore: ObservableObject {
             let q = qs[seq % qs.count]
             return ProblemItem(
                 id: id, subject: .social, grade: grade, difficulty: difficulty,
-                unit: "地理・歴史・公民確認", akitaTag: "秋田県入試・資料と知識",
+                unit: "地理・歴史・公民確認", akitaTag: "入試・資料と知識",
                 question: "（Day\(dayIndex)確認\(seq)）\(q.0)",
                 hint: "漢字ミスに気をつけて書こう。",
                 answer: q.1,
-                explanation: "秋田県や日本の重要事項は漢字で正確に書けるようにしておこう。",
+                explanation: "日本の重要事項は漢字で正確に書けるようにしておこう。",
                 estimatedMinutes: 5
             )
         case .math:
@@ -944,7 +944,7 @@ final class AppStore: ObservableObject {
             let c = Int.random(in: 10...50)
             return ProblemItem(
                 id: id, subject: .math, grade: grade, difficulty: difficulty,
-                unit: "四則混合計算", akitaTag: "秋田県入試・計算基盤",
+                unit: "四則混合計算", akitaTag: "入試・計算基盤",
                 question: "次の計算をしなさい。\n\(a) × \(b) − \(c)",
                 hint: "かけ算を先に計算しよう。",
                 answer: "\(a * b - c)",
@@ -997,7 +997,8 @@ final class AppStore: ObservableObject {
             subjects: subjs,
             count: needed,
             subjectBalance: settings.subjectBalance,
-            mathStyle: settings.mathStyle
+            mathStyle: settings.mathStyle,
+            targetExam: settings.targetExam
         ))
 
         let fmt = DateFormatter()
@@ -1036,8 +1037,11 @@ final class AppStore: ObservableObject {
         subjects: [Subject],
         count: Int,
         subjectBalance: SubjectBalanceMode = .even,
-        mathStyle: MathStyleMode = .balanced
+        mathStyle: MathStyleMode = .balanced,
+        targetExam: ExamTargetRegion = .national
     ) -> [ProblemItem] {
+        let tagPrefix = targetExam.tagPrefix
+        let mockPrefix = targetExam.mockTitle
         var out: [ProblemItem] = []
         var usedQuestions = Set<String>()
         let clamped = min(1000, max(1, count))
@@ -1120,7 +1124,7 @@ final class AppStore: ObservableObject {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                             unit: grade == .e1 ? "たしざん・ひきざん" : grade == .e2 ? "かけ算（九九）" : grade == .e3 ? "わり算と大きな数" : grade == .e4 ? "かけ算・わり算の筆算" : "小数・分数の計算",
-                            akitaTag: "秋田県入試・大問1計算基盤",
+                            akitaTag: "\(tagPrefix)・大問1計算基盤",
                             question: "次の計算をしなさい（途中式も書くこと）。\n\(a) × \(b)",
                             hint: "位をたてにそろえて計算しよう。",
                             answer: "\(a * b)",
@@ -1134,7 +1138,7 @@ final class AppStore: ObservableObject {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                             unit: "割合と百分率",
-                            akitaTag: "秋田県模試・割合と資料基礎",
+                            akitaTag: "\(mockPrefix)・割合と資料基礎",
                             question: "定価\(price)円の品物が\(pct)%引きで売られています。代金はいくらですか。",
                             hint: "定価 × \(100 - pct) / 100 で求めよう。",
                             answer: "\(ans)円",
@@ -1146,7 +1150,7 @@ final class AppStore: ObservableObject {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                             unit: "四則混合の計算",
-                            akitaTag: "秋田県入試・計算順序",
+                            akitaTag: "\(tagPrefix)・計算順序",
                             question: "次の計算をしなさい。\n\(c) + \(a) × \(b)",
                             hint: "かけ算を先に計算しよう。",
                             answer: "\(c + a * b)",
@@ -1162,7 +1166,7 @@ final class AppStore: ObservableObject {
                     item = ProblemItem(
                         id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
                         unit: grade == .j1 ? "一次方程式" : grade == .j2 ? "一次関数と方程式" : "二次方程式・入試計算",
-                        akitaTag: "秋田県高校入試・大問1必答",
+                        akitaTag: "\(tagPrefix)・大問1必答",
                         question: "次の方程式を解きなさい。\n\(a)x − \(b) = \(rhs)",
                         hint: "−\(b) を移項すると符号が + に変わるよ！",
                         answer: "x = \(x)",
@@ -1176,7 +1180,7 @@ final class AppStore: ObservableObject {
                 item = ProblemItem(
                     id: UUID().uuidString, subject: .japanese, grade: grade, difficulty: difficulty,
                     unit: "漢字と論理表現（結論＋理由）",
-                    akitaTag: "秋田県入試・漢字＆記述力",
+                    akitaTag: "\(tagPrefix)・漢字＆記述力",
                     question: "カタカナを正しい漢字に直しなさい。\n「\(k.0)」",
                     hint: k.2,
                     answer: k.1,
@@ -1203,7 +1207,7 @@ final class AppStore: ObservableObject {
                     item = ProblemItem(
                         id: UUID().uuidString, subject: .english, grade: grade, difficulty: difficulty,
                         unit: "英文法・英作文（意見＋理由）",
-                        akitaTag: "秋田県高校入試・英作文",
+                        akitaTag: "\(tagPrefix)・英作文",
                         question: "次の日本文を英語にしなさい。\n「\(n)は\(tm.1)\(act.2)。」",
                         hint: "三人称単数現在の s / es を忘れずに！",
                         answer: "\(n) \(act.0) \(tm.0).",
@@ -1218,7 +1222,7 @@ final class AppStore: ObservableObject {
                     item = ProblemItem(
                         id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
                         unit: s.0,
-                        akitaTag: "秋田県入試・実験観察の土台",
+                        akitaTag: "\(tagPrefix)・実験観察の土台",
                         question: s.1,
                         hint: s.3,
                         answer: s.2,
@@ -1234,11 +1238,11 @@ final class AppStore: ObservableObject {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
                             unit: "電流とオームの法則",
-                            akitaTag: "秋田県入試・実験考察＆計算",
+                            akitaTag: "\(tagPrefix)・実験考察＆計算",
                             question: "\(r)Ωの抵抗に \(String(format: "%.1f", amp))A の電流を流したとき、かかる電圧は何Vですか（単位も書くこと）。",
                             hint: "V = R × I（単位 V を忘れずに）",
                             answer: "\(String(format: "%g", v))V",
-                            explanation: "オームの法則と単位の明記は秋田県入試理科の最重要ポイントです。",
+                            explanation: "オームの法則と単位の明記は\(tagPrefix)理科の最重要ポイントです。",
                             estimatedMinutes: 6
                         )
                     } else {
@@ -1248,7 +1252,7 @@ final class AppStore: ObservableObject {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
                             unit: "物質の密度計算",
-                            akitaTag: "秋田県入試・物理化学計算",
+                            akitaTag: "\(tagPrefix)・物理化学計算",
                             question: "質量 \(mass)g、体積 \(vol)cm³ の物体の密度は何g/cm³ですか。",
                             hint: "密度 ＝ 質量 ÷ 体積",
                             answer: "\(String(format: "%g", density))g/cm³",
@@ -1263,7 +1267,7 @@ final class AppStore: ObservableObject {
                 item = ProblemItem(
                     id: UUID().uuidString, subject: .social, grade: grade, difficulty: difficulty,
                     unit: "地理・歴史・公民 資料と記述",
-                    akitaTag: "秋田県入試・資料読み取り記述",
+                    akitaTag: "\(tagPrefix)・資料読み取り記述",
                     question: q.0,
                     hint: q.2,
                     answer: q.1,

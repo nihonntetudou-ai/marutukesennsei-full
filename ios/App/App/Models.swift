@@ -272,6 +272,92 @@ enum MathStyleMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ExamTargetRegion: String, Codable, CaseIterable, Identifiable {
+    case national = "全国標準（高校・中学入試共通）"
+    case juniorHighExam = "中学受験（私立・国立・公立中高一貫）"
+    case regularTest = "定期テスト・実力テスト対策"
+    case hokkaido = "北海道 高校入試"
+    case aomori = "青森県 高校入試"
+    case iwate = "岩手県 高校入試"
+    case miyagi = "宮城県 高校入試"
+    case akita = "秋田県 高校入試"
+    case yamagata = "山形県 高校入試"
+    case fukushima = "福島県 高校入試"
+    case ibaraki = "茨城県 高校入試"
+    case tochigi = "栃木県 高校入試"
+    case gunma = "群馬県 高校入試"
+    case saitama = "埼玉県 高校入試"
+    case chiba = "千葉県 高校入試"
+    case tokyo = "東京都 都立・私立高校入試"
+    case kanagawa = "神奈川県 高校入試"
+    case niigata = "新潟県 高校入試"
+    case toyama = "富山県 高校入試"
+    case ishikawa = "石川県 高校入試"
+    case fukui = "福井県 高校入試"
+    case yamanashi = "山梨県 高校入試"
+    case nagano = "長野県 高校入試"
+    case gifu = "岐阜県 高校入試"
+    case shizuoka = "静岡県 高校入試"
+    case aichi = "愛知県 高校入試"
+    case mie = "三重県 高校入試"
+    case shiga = "滋賀県 高校入試"
+    case kyoto = "京都府 高校入試"
+    case osaka = "大阪府 高校入試"
+    case hyogo = "兵庫県 高校入試"
+    case nara = "奈良県 高校入試"
+    case wakayama = "和歌山県 高校入試"
+    case tottori = "鳥取県 高校入試"
+    case shimane = "島根県 高校入試"
+    case okayama = "岡山県 高校入試"
+    case hiroshima = "広島県 高校入試"
+    case yamaguchi = "山口県 高校入試"
+    case tokushima = "徳島県 高校入試"
+    case kagawa = "香川県 高校入試"
+    case ehime = "愛媛県 高校入試"
+    case kochi = "高知県 高校入試"
+    case fukuoka = "福岡県 高校入試"
+    case saga = "佐賀県 高校入試"
+    case nagasaki = "長崎県 高校入試"
+    case kumamoto = "熊本県 高校入試"
+    case oita = "大分県 高校入試"
+    case miyazaki = "宮崎県 高校入試"
+    case kagoshima = "鹿児島県 高校入試"
+    case okinawa = "沖縄県 高校入試"
+
+    var id: String { rawValue }
+
+    var examTitle: String {
+        switch self {
+        case .national: return "全国標準 入試対策"
+        case .juniorHighExam: return "中学受験対策"
+        case .regularTest: return "定期テスト対策"
+        default: return rawValue
+        }
+    }
+
+    var mockTitle: String {
+        switch self {
+        case .national: return "全国標準模試"
+        case .juniorHighExam: return "中学受験模試"
+        case .regularTest: return "実力テスト"
+        default:
+            let pref = rawValue.components(separatedBy: " ").first ?? rawValue
+            return "\(pref)模試"
+        }
+    }
+
+    var tagPrefix: String {
+        switch self {
+        case .national: return "全国入試"
+        case .juniorHighExam: return "中学受験"
+        case .regularTest: return "定期テスト"
+        default:
+            let pref = rawValue.components(separatedBy: " ").first ?? rawValue
+            return "\(pref)入試"
+        }
+    }
+}
+
 struct StudySettings: Codable, Equatable {
     var studentName: String = "学習者"
     var grade: GradeLevel = .e5
@@ -290,6 +376,7 @@ struct StudySettings: Codable, Equatable {
     var className: String = ""
     var teacherPersona: TeacherPersona = .gentle
     var externalAiConsentGranted: Bool = false
+    var targetExam: ExamTargetRegion = .national
 
     init() {}
 
@@ -310,7 +397,8 @@ struct StudySettings: Codable, Equatable {
         schoolName: String = "",
         className: String = "",
         teacherPersona: TeacherPersona = .gentle,
-        externalAiConsentGranted: Bool = false
+        externalAiConsentGranted: Bool = false,
+        targetExam: ExamTargetRegion = .national
     ) {
         self.studentName = studentName
         self.grade = grade
@@ -329,6 +417,7 @@ struct StudySettings: Codable, Equatable {
         self.className = className
         self.teacherPersona = teacherPersona
         self.externalAiConsentGranted = externalAiConsentGranted
+        self.targetExam = targetExam
     }
 
     init(from decoder: Decoder) throws {
@@ -350,6 +439,7 @@ struct StudySettings: Codable, Equatable {
         className = try c.decodeIfPresent(String.self, forKey: .className) ?? ""
         teacherPersona = try c.decodeIfPresent(TeacherPersona.self, forKey: .teacherPersona) ?? .gentle
         externalAiConsentGranted = try c.decodeIfPresent(Bool.self, forKey: .externalAiConsentGranted) ?? false
+        targetExam = try c.decodeIfPresent(ExamTargetRegion.self, forKey: .targetExam) ?? .national
     }
 }
 

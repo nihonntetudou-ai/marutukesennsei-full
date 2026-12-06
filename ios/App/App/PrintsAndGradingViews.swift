@@ -143,7 +143,7 @@ struct PrintsTabView: View {
         return VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("秋田県高校入試・模試対策")
+                    Text("\(store.settings.targetExam.examTitle)・模試対策")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text("\(store.settings.studentName)さんの毎日プリント")

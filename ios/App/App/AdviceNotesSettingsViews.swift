@@ -82,7 +82,7 @@ struct AdviceAndNotesTabView: View {
             .officialGlassCard(cornerRadius: 16)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("秋田県高校入試・模試に勝つ5教科別メソッド")
+                Text("\(store.settings.targetExam.examTitle)・模試に勝つ5教科別メソッド")
                     .font(.headline.bold())
 
                 strategyRow(subject: "国語", tip: "条件記述は「結論＋本文の根拠」をセットで書く練習を毎日1題続けよう。")
@@ -103,7 +103,7 @@ struct AdviceAndNotesTabView: View {
                 : "まずは毎日\(minutes)分を同じ時刻に続けるのが大正解です。慣れたら+15分ずつ伸ばしていきましょう。"
         } else {
             return minutes >= 60
-                ? "中学生で毎日\(minutes)分確保できていれば、秋田県模試の基礎〜標準記述までしっかりカバーできます！"
+                ? "中学生で毎日\(minutes)分確保できていれば、\(store.settings.targetExam.mockTitle)の基礎〜標準記述までしっかりカバーできます！"
                 : "部活で忙しい日も\(minutes)分の集中プリントで学習ゼロの日を作らないことが合格への最短ルートです。"
         }
     }
@@ -398,6 +398,18 @@ struct SettingsAndPlanTabView: View {
                 Picker("学年", selection: $draft.grade) {
                     ForEach(GradeLevel.allCases) { g in
                         Text(g.rawValue).tag(g)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("志望入試・地域")
+                    .font(.caption.bold())
+                Spacer()
+                Picker("志望入試・地域", selection: $draft.targetExam) {
+                    ForEach(ExamTargetRegion.allCases) { region in
+                        Text(region.rawValue).tag(region)
                     }
                 }
                 .pickerStyle(.menu)

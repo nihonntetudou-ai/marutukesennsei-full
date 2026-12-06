@@ -466,7 +466,7 @@ struct MonthlyReportTabView: View {
     private var simulatorCard: some View {
         let sim = simulatorScores
         return VStack(alignment: .leading, spacing: 8) {
-            Label("秋田県模試・5教科500点満点シミュレーター", systemImage: "sparkles.rectangle.stack.fill")
+            Label("\(store.settings.targetExam.mockTitle)・5教科500点満点シミュレーター", systemImage: "sparkles.rectangle.stack.fill")
                 .font(.subheadline.bold())
                 .foregroundStyle(Color.redPen)
 
@@ -682,7 +682,7 @@ struct MonthlyReportTabView: View {
 
             // 500点予想シミュレーターバー
             VStack(alignment: .leading, spacing: 6) {
-                Text("秋田県模試 5教科予想点（500点満点）")
+                Text("\(store.settings.targetExam.mockTitle) 5教科予想点（500点満点）")
                     .font(.caption.bold())
                     .foregroundStyle(.black)
                 HStack {
