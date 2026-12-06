@@ -48,16 +48,21 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
   const paperClass = `paper-${paperSize.toLowerCase()}`;
   const previewClass = paperSize === 'B4' ? 'preview-b4' : '';
 
+  const applyPaperBodyClass = () => {
+    document.body.classList.remove('paper-a4', 'paper-b5', 'paper-b4');
+    document.body.classList.add(paperClass);
+  };
+
   const handlePrintSingle = () => {
     setPrintAllMode(false);
-    document.body.className = `bg-stone-50 text-stone-800 antialiased ${paperClass}`;
+    applyPaperBodyClass();
     if (selectedPrint) onMarkPrinted(selectedPrint.id);
     setTimeout(() => window.print(), 120);
   };
 
   const handlePrintAllWeek = () => {
     setPrintAllMode(true);
-    document.body.className = `bg-stone-50 text-stone-800 antialiased ${paperClass}`;
+    applyPaperBodyClass();
     prints.forEach((p) => onMarkPrinted(p.id));
     setTimeout(() => window.print(), 180);
   };

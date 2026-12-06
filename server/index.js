@@ -1014,7 +1014,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
 app.patch('/api/prints/:id/grade-item', (req, res) => {
   const store = loadStore();
   const { db } = resolveUser(req, store);
-  const print = db.weeklyPrints.find((p) => p.id === req.params.id);
+  const print = findPrintFlexible(db.weeklyPrints, req.params.id);
   if (!print || !print.gradingResults) {
     return res.status(404).json({ error: 'Graded print not found' });
   }
@@ -1031,30 +1031,47 @@ app.patch('/api/prints/:id/grade-item', (req, res) => {
     );
     if (wrong) wrong.resolved = true;
   } else {
-    const prob = print.problems.find((p) => p.id === problemId);
-    if (prob) {
-      const existing = db.wrongBank.find(
-        (w) => w.originalPrintId === print.id && w.problem.id === problemId
-      );
-      if (existing) {
-        existing.mark = mark;
-        existing.resolved = false;
-      } else {
-        db.wrongBank.unshift({
-          id: `wrong-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          problem: prob,
-          originalPrintId: print.id,
-          originalDate: print.dateStr,
-          createdAt: new Date().toISOString(),
-          mark,
-          reason: item.reason,
-          isHandwritingIssue: mark === '△',
-          reviewedCount: 0,
-          resolved: false,
-        });
-      }
+    const validSubjs = ['国語', '算数・数学', '英語', '理科', '社会'];
+    const detectedSubj = validSubjs.includes(item.detectedSubject) ? item.detectedSubject : '国語';
+    const prob =
+      print.problems.find((p) => p.id === problemId) || {
+        id: problemId,
+        subject: detectedSubj,
+        grade: print.grade,
+        difficulty: print.difficulty,
+        unit: '画像直接採点',
+        akitaTag: '写真読み取り採点',
+        question: item.detectedQuestion || '画像から読み取った問題',
+        hint: item.redPenTip || '',
+        answer: item.studentAnswerRead || '',
+        explanation: item.reason || '',
+        estimatedMinutes: 5,
+      };
+    const existing = db.wrongBank.find(
+      (w) => w.originalPrintId === print.id && w.problem.id === problemId
+    );
+    if (existing) {
+      existing.mark = mark;
+      existing.resolved = false;
+    } else {
+      db.wrongBank.unshift({
+        id: `wrong-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        problem: prob,
+        originalPrintId: print.id,
+        originalDate: print.dateStr,
+        createdAt: new Date().toISOString(),
+        mark,
+        reason: item.reason,
+        isHandwritingIssue: mark === '△',
+        reviewedCount: 0,
+        resolved: false,
+      });
     }
   }
+
+  const circleCount = print.gradingResults.filter((r) => r.mark === '○').length;
+  print.hanamaruEarned =
+    print.gradingResults.length > 0 && circleCount / print.gradingResults.length >= 0.8;
 
   saveStore(store);
   res.json({ print, wrongBank: db.wrongBank });
@@ -1073,7 +1090,8 @@ app.post('/api/wrong-bank/:id/resolve', (req, res) => {
 
 app.post('/api/school-notes', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   const { subject, title, memo, imageDataUrl } = req.body || {};
   if (!isValidImageDataUrl(imageDataUrl)) {
     return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
@@ -1083,7 +1101,7 @@ app.post('/api/school-notes', async (req, res) => {
     title: title || '学校のノート',
     memo: memo || '',
     imageDataUrl,
-    settings: db.settings,
+    settings: { ...db.settings, allowAiApi: pro },
   });
 
   const note = {
@@ -1112,12 +1130,13 @@ app.delete('/api/school-notes/:id', (req, res) => {
 
 app.post('/api/advice', async (req, res) => {
   const store = loadStore();
-  const { db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
   const advice = await generatePersonalizedAdvice({
-    settings: db.settings,
-    weeklyPrints: db.weeklyPrints,
-    wrongBank: db.wrongBank,
-    schoolNotes: db.schoolNotes,
+    settings: { ...db.settings, allowAiApi: pro },
+    weeklyPrints: db.weeklyPrints || [],
+    wrongBank: db.wrongBank || [],
+    schoolNotes: db.schoolNotes || [],
   });
   db.lastAdvice = advice;
   saveStore(store);

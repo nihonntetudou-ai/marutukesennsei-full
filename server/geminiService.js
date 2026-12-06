@@ -183,8 +183,9 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
       .map((w) => `・[${w.problem.subject}/${w.problem.unit}] (${w.mark}) ${w.problem.question.slice(0, 60)}`)
       .join('\n');
 
+    const prefName = settings.targetPrefecture || '秋田県';
     const prompt = `あなたは「丸つけ先生」という学習アプリのAI講師です。
-秋田県の公立高校入試および秋田県統一模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の完全オリジナル学習プリントを作成してください。
+${prefName}の公立高校入試および模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の完全オリジナル学習プリントを作成してください。
 【最重要ルール】
 - 7日間のすべての問題を通じて、同じ問題文・同じ計算・同じ語句の重複は絶対に禁止です。
 - 1問ごとに異なる数値・異なる題材・異なる切り口で考えて作成してください。
@@ -535,6 +536,13 @@ JSON形式で全問漏れなく返してください（画像に5問あればres
                 };
               });
         const normalizedPins = (aiResult.redPenAnnotations || []).map((pin, idx) => {
+          if (useDirectImageQuestions) {
+            const matchedRes =
+              normalizedResults[idx] ||
+              normalizedResults.find((r) => r.mark !== '○') ||
+              normalizedResults[0];
+            return { ...pin, problemId: matchedRes?.problemId || pin.problemId };
+          }
           const prob =
             print.problems.find((p) => p.id === pin.problemId) ||
             print.problems[idx] ||
@@ -912,13 +920,15 @@ export async function buildMonthlyReport({ db, targetMonth }) {
         else mistakeCounts.knowledge_gap++;
       }
 
-      if (prob) {
-        if (subjMap[prob.subject]) {
-          subjMap[prob.subject].total++;
-          subjMap[prob.subject].score += pts;
-        }
-        const tKey = `${prob.subject}::${prob.unit}`;
-        const prev = topicMap.get(tKey) || { subject: prob.subject, topic: prob.unit, total: 0, score: 0 };
+      const resolvedSubj = prob?.subject || r.detectedSubject;
+      const resolvedUnit = prob?.unit || '写真採点問題';
+      if (resolvedSubj && subjMap[resolvedSubj]) {
+        subjMap[resolvedSubj].total++;
+        subjMap[resolvedSubj].score += pts;
+      }
+      if (resolvedSubj) {
+        const tKey = `${resolvedSubj}::${resolvedUnit}`;
+        const prev = topicMap.get(tKey) || { subject: resolvedSubj, topic: resolvedUnit, total: 0, score: 0 };
         prev.total++;
         prev.score += pts;
         topicMap.set(tKey, prev);
@@ -1201,13 +1211,19 @@ function analyzeStepsLocally(problem, stepsText, studentAnswer, confidence) {
 
 export async function gradeStepByStepTest({ items, settings }) {
   const apiKey = settings?.allowAiApi === true ? (settings?.geminiApiKey || process.env.GEMINI_API_KEY) : '';
-  const localResults = items.map((it) =>
+  const normalizedItems = items.map((it) => ({
+    ...it,
+    steps: it.steps ?? it.stepsText ?? '',
+    studentAnswer: it.studentAnswer ?? it.finalAnswer ?? '',
+    confidence: it.confidence || 'unsure',
+  }));
+  const localResults = normalizedItems.map((it) =>
     analyzeStepsLocally(it.problem, it.steps, it.studentAnswer, it.confidence)
   );
 
   if (apiKey) {
     try {
-      const payloadText = items
+      const payloadText = normalizedItems
         .map(
           (it, idx) =>
             `Q${idx + 1} (id:${it.problem.id}) [${it.problem.subject}/${it.problem.unit}] 問題:${it.problem.question} ／ 正解:${it.problem.answer} ／ 自己評価:${it.confidence} ／ 生徒の途中式:\n${it.steps || '(未記入)'}\n生徒の答え:${it.studentAnswer || '(未記入)'}`
@@ -1221,7 +1237,7 @@ JSON配列形式で返してください:
 
       const aiRes = await callGemini(apiKey, [{ text: prompt }], true, true);
       if (Array.isArray(aiRes) && aiRes.length > 0) {
-        const merged = items.map((it, idx) => {
+        const merged = normalizedItems.map((it, idx) => {
           const hit = aiRes.find((r) => r.problemId === it.problem.id) || aiRes[idx];
           if (!hit) return localResults[idx];
           return {

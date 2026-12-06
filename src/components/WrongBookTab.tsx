@@ -80,7 +80,8 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
   const crossCount = wrongBank.filter((w) => !w.resolved && w.mark === '×').length;
 
   const handlePrintA4 = () => {
-    document.body.className = 'bg-stone-50 text-stone-800 antialiased paper-a4';
+    document.body.classList.remove('paper-b5', 'paper-b4');
+    document.body.classList.add('paper-a4');
     setTimeout(() => window.print(), 100);
   };
 

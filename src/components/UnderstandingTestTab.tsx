@@ -133,7 +133,7 @@ export const UnderstandingTestTab: React.FC<UnderstandingTestTabProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {[3, 5].map((n) => (
+            {[3, 5, 10, 15, 20].map((n) => (
               <button
                 key={n}
                 type="button"

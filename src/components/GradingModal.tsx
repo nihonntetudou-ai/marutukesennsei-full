@@ -248,7 +248,24 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                       />
                       {/* 赤ペンピンポイント添削オーバーレイ */}
                       {(print.redPenAnnotations || []).map((pin) => {
-                        const prob = print.problems.find((p) => p.id === pin.problemId) || print.problems[0];
+                        const matchedRes = (print.gradingResults || []).find((r) => r.problemId === pin.problemId);
+                        const prob: ProblemItem | undefined =
+                          print.problems.find((p) => p.id === pin.problemId) ||
+                          (matchedRes
+                            ? {
+                                id: matchedRes.problemId,
+                                subject: matchedRes.detectedSubject || '国語',
+                                grade: print.grade,
+                                difficulty: print.difficulty,
+                                unit: '画像から読み取った問題',
+                                akitaTag: '写真直接採点',
+                                question: matchedRes.detectedQuestion || '画像内の問題',
+                                hint: '',
+                                answer: matchedRes.studentAnswerRead,
+                                explanation: matchedRes.reason,
+                                estimatedMinutes: 5,
+                              }
+                            : print.problems[0]);
                         return (
                           <button
                             key={pin.id}
@@ -257,6 +274,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                               prob &&
                               onOpenChat({
                                 problem: prob,
+                                studentAnswerRead: matchedRes?.studentAnswerRead,
                                 redPenComment: pin.comment,
                               })
                             }
