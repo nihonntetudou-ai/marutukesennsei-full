@@ -1826,7 +1826,7 @@ final class AppStore: ObservableObject {
         let normalize: (String) -> String = { raw in
             let half = raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw
             let stripped = half.replacingOccurrences(
-                of: #"^\s*(?:[qQ問]?\d+[).．:\s]+|\(\d+\)\s*|[①-⑳]\s*)"#,
+                of: #"^\s*(?:[qQ問]?\d+[).．:]\s*|\(\d+\)\s*|[①-⑳]\s*)"#,
                 with: "",
                 options: .regularExpression
             )

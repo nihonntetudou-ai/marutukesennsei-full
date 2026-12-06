@@ -515,7 +515,7 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
   const results = [];
   const mathEqRe = /^([0-9+\-*/().\s]+)=\s*(-?\d+(?:\.\d+)?)?$/;
   const stripPrefix = (s) =>
-    s.replace(/^(?:[qQ問]?\d+[).．:：\s]+|[（(]\d+[)）]\s*|[①-⑳]\s*)/, '').trim();
+    s.replace(/^(?:[qQ問]?\d+[).．:：]\s*|[（(]\d+[)）]\s*|[①-⑳]\s*)/, '').trim();
 
   lines.forEach((rawLine, idx) => {
     const cleaned = stripPrefix(rawLine);
