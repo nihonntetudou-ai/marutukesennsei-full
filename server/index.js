@@ -397,8 +397,7 @@ function consumeAiGauge(req, user, db, costPoints) {
 }
 
 function getEffectiveAiAllow(req, user, db) {
-  const hasKey = Boolean(db.settings?.geminiApiKey || process.env.GEMINI_API_KEY);
-  return hasKey && canUseAiWithGauge(req, user, db);
+  return canUseAiWithGauge(req, user, db);
 }
 
 function isProActive(_req, user) {
@@ -447,7 +446,7 @@ app.use((_req, res, next) => {
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com https://checkout.stripe.com"
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://checkout.stripe.com"
   );
   next();
 });

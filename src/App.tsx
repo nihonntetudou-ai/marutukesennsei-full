@@ -237,6 +237,7 @@ export function App() {
       showToast('採点完了！まちがい集と勉強法・ノートにも保存しました。');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '採点エラーが発生しました');
+      throw err;
     }
   };
 
@@ -436,9 +437,9 @@ export function App() {
 
   return (
     <div className="min-h-screen text-stone-800 flex flex-col">
-      {/* トースト通知 */}
+      {/* トースト通知（モーダルより前面に表示） */}
       {toast && (
-        <div className="no-print fixed bottom-5 right-5 z-50 bg-stone-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-semibold flex items-center gap-2">
+        <div className="no-print fixed bottom-5 right-5 z-[120] bg-stone-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-semibold flex items-center gap-2">
           <CheckCircle className="w-4 h-4 text-emerald-400" />
           {toast}
         </div>

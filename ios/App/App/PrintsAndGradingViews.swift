@@ -782,7 +782,7 @@ struct GradingSheetView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("無料プラン：本日の丸つけ残り \(store.remainingFreeGradesToday) / 2 回")
                                     .font(.caption.bold())
-                                Text("Gemini AI高精度解読＆回数無制限はプレミアム（7日パス ¥250〜）で解放")
+                                Text("自社AI高精度解読＆回数無制限はプレミアム（7日パス ¥250〜）で解放")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }

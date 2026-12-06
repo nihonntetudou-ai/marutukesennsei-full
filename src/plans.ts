@@ -35,7 +35,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     maxDailyProblems: 1000,
     features: [
       'プリント作成：1日最大1,000問',
-      '丸つけ：無制限＋Gemini AI API解読',
+      '丸つけ：無制限＋自社AI（文字認識＋赤ペン採点）',
       '理解度テスト：最大20問＋途中式診断',
       '先生チャット・類題生成・月間グラフ共有',
     ],
@@ -50,7 +50,7 @@ export const ADVANCE_PLAN = {
   maxDailyProblems: 30,
   features: [
     'プリント作成：1日最大30問',
-    '丸つけ：1日15回＋Gemini AI API解読',
+    '丸つけ：1日15回＋自社AI（文字認識＋赤ペン採点）',
     '理解度テスト：最大10問＋途中式診断',
     '先生チャット・類題生成・月間グラフ共有',
   ],

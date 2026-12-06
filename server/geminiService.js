@@ -82,56 +82,8 @@ function formatPersonaComment(personaKey, type, context = {}) {
   return '';
 }
 
-async function callGemini(apiKey, parts, expectJson = true, fast = false, visionScan = false) {
-  if (IN_HOUSE_AI_ONLY) {
-    throw new Error('IN_HOUSE_AI_ONLY');
-  }
-  const cleanKey = String(apiKey || '').trim();
-  const models = [GEMINI_MODEL, 'gemini-2.0-flash'];
-  let lastErr = null;
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const generationConfig = expectJson
-      ? { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 8192 }
-      : { temperature: 0.5, maxOutputTokens: 4096 };
-    if (model.startsWith('gemini-2.5')) {
-      if (visionScan) {
-        generationConfig.thinkingConfig = { thinkingBudget: 1024 };
-      } else if (fast) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
-    }
-    const body = {
-      contents: [{ parts }],
-      generationConfig,
-    };
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': cleanKey,
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      lastErr = new Error(`Gemini API error (${res.status}): ${errText}`);
-      if (res.status === 404 || res.status === 503) continue;
-      throw lastErr;
-    }
-
-    const data = await res.json();
-    const resParts = data?.candidates?.[0]?.content?.parts || [];
-    const textPart = [...resParts].reverse().find((p) => typeof p?.text === 'string' && !p.thought) || resParts[0];
-    const rawText = String(textPart?.text || '').trim();
-    if (!expectJson) return rawText;
-    return safeParseGeminiJson(rawText);
-  }
-
-  throw lastErr || new Error('Gemini API error');
+async function callGemini() {
+  throw new Error('IN_HOUSE_AI_ONLY');
 }
 
 function parseDataUrl(dataUrl) {
@@ -637,187 +589,12 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
 }
 
 export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, settings, simulatedQuality }) {
-  const apiKey = !IN_HOUSE_AI_ONLY && settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
   const parsedImg = parseDataUrl(imageDataUrl);
-  const persona = getPersona(settings);
   const personaKey = settings?.teacherPersona || 'gentle';
 
   if (ocrText && String(ocrText).trim()) {
     const ocrResult = gradeOcrLinesInHouse(ocrText, print, personaKey);
     if (ocrResult) return ocrResult;
-  }
-
-  if (apiKey && parsedImg) {
-    try {
-      const problemListText = print.problems
-        .map((p, i) => `Q${i + 1} (id: ${p.id}) [${p.subject}/${p.unit}] 問題: ${p.question} ／ 正解: ${p.answer}`)
-        .join('\n');
-
-      const prompt = `あなたは「丸つけ先生」です。アップロードされたプリント（またはノート・手書きキャンバス）の解答画像を、**画像の隅から隅まで全問スキャンし、汚い文字・縦書き・崩れた字でも文脈から最大限解読して赤ペン採点**してください。
-【先生のキャラクター設定】
-${persona.name}：${persona.toneInstruction}
-
-【最重要ルール①：全問・全小問を1問残らず個別に認識すること（絶対に1問だけにまとめない！）】
-- **国語のプリント（縦書き＝右から左へ進む段組み、漢字の読み書きテストの①②③…枠、言葉のきまり、文章読解の問一・問二・(1)(2)・ア・イ・ウ・傍線部問題など）**や、**算数・数学のプリント（計算小問①②③…、筆算、分数・小数、虫食い算□、図形の角度・面積・体積、グラフ・表、文章題の式と答え）**など、複数の設問があるプリントでは、**絶対に大問1つにまとめたり最初の1問だけで止めたりしないでください！**
-- 画像の上下左右・右段〜左段まで全体を走査し、見つけた**すべての設問・小問・枝番・計算枠・漢字枠を「1問＝results配列の1要素」として漏れなく全問分割**して出力してください。
-  - 例：「次の計算をしなさい」の下に(1)〜(6)があれば \`results\` に **6件すべて** を個別に出力する。
-  - 例：「次のカタカナを漢字に直しなさい」の下に①〜⑧があれば \`results\` に **8件すべて** を個別に出力する。
-- **算数・数学の特別認識ルール**：
-  - 上下2段に書かれた手書き分数（例：上に2、下に5）は \`2/5\`、帯分数は \`1と2/3\` のように正確に読み取ってください。
-  - **ひっ算（筆算）**は、上の問題部分と一番下の答えの段を区別し、途中の繰り上がり・繰り下がりの小さなメモ数字を答えと誤認しないでください。
-  - 図形の中に書き込まれた角度・長さや、四角枠（□）・カッコ内の穴埋め解答も漏れなく読み取ってください。
-  - **【厳守】JSONエラー防止のため、LaTeX記法（\`\\frac\` や \`\\times\` や \`\\div\` などのバックスラッシュ \`\\\`）は絶対に使わず、通常の文字（\`2/3\`、\`×\`、\`÷\`、\`√\`、\`x²\`、\`□\`）だけで書いてください！**
-- 生徒が空欄（未記入）にしている問題も飛ばさず、\`studentAnswerRead: "（未記入）"\`、\`mark: "×"\` として \`results\` に含めてください。
-
-【最重要ルール②：他の問題と混同しない】
-- 画像が下の「参考：選択中プリントの問題一覧」と**完全に同じプリント**である場合のみ \`matchesReferencePrint: true\` にし、該当する \`problemId\` を使ってください。
-- 学校の国語プリント・漢字プリント・市販問題集・ノートなど、少しでも参考プリントと異なる問題が含まれる場合や問題数が異なる場合は、**必ず \`matchesReferencePrint: false\`** にして、画像に実際に書かれているすべての問題をそのまま全問採点してください。
-
-【詳細判定ロジック】
-1. **汚い文字・クセ字・縦書き文字の解読**: 文脈から最大限読み取り、内容（漢字のとめ・はね・送り仮名・記述の要点など）が合っていれば**「○」**にしてください。
-2. **○（正解）**: 完全正解、または許容される別解・記述。
-3. **△（惜しい・部分点）**: 送り仮名ミス、漢字の細かいトメ・ハネ違い、記述の要素不足、単位抜け、判読困難箇所。
-4. **×（不正解）**: 誤答または未記入。
-5. すべての △・× に \`mistakeTag\`（「計算ミス」「単位・ケアレスミス」「読み落とし」「知識・理解不足」のいずれか）を付与。
-6. 各問題に必ず \`detectedSubject\`（「国語」「算数・数学」「英語」「理科」「社会」のいずれか）を入れてください。
-
-【参考：選択中プリントの問題一覧】
-${problemListText}
-
-JSON形式で全問漏れなく返してください（画像に5問あればresultsも5件、10問あれば10件すべて入れること）：
-{
-  "matchesReferencePrint": false,
-  "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
-  "layoutDiagnosis": "ノートの余白・途中式の縦揃え・筆算の位ズレ・図の大きさなど紙面の使い方に関する具体的な良い点と改善アドバイス（60字以内）",
-  "overallComment": "総評（選択された先生キャラクターの口調）",
-  "marginComment": "プリント余白の赤ペン一言コメント（35字以内）",
-  "results": [
-    {
-      "problemId": "q-1",
-      "detectedSubject": "国語",
-      "detectedQuestion": "問一 (1) 傍線部①の漢字の読み（または問題文）",
-      "mark": "○",
-      "studentAnswerRead": "解読した生徒の解答1",
-      "reason": "採点理由",
-      "isHandwritingIssue": false,
-      "mistakeTag": "読み落とし",
-      "redPenTip": "赤ペン添削の一言"
-    },
-    {
-      "problemId": "q-2",
-      "detectedSubject": "国語",
-      "detectedQuestion": "問一 (2) 傍線部②の漢字の書き取り（または問題文）",
-      "mark": "×",
-      "studentAnswerRead": "解読した生徒の解答2",
-      "reason": "採点理由",
-      "isHandwritingIssue": false,
-      "mistakeTag": "知識・理解不足",
-      "redPenTip": "赤ペン添削の一言"
-    }
-  ],
-  "redPenAnnotations": [
-    {
-      "id": "pin-1",
-      "problemId": "q-2",
-      "xPercent": 55,
-      "yPercent": 35,
-      "label": "ここをチェック！",
-      "comment": "指摘内容",
-      "type": "circle"
-    }
-  ]
-}`;
-
-      const aiResult = await callGemini(
-        apiKey,
-        [
-          { text: prompt },
-          { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
-        ],
-        true,
-        false,
-        true
-      );
-
-      if (aiResult && Array.isArray(aiResult.results) && aiResult.results.length > 0) {
-        const useDirectImageQuestions =
-          aiResult.matchesReferencePrint === false || aiResult.results.length > print.problems.length;
-        const normalizedResults = useDirectImageQuestions
-          ? aiResult.results.map((r, idx) => ({
-              ...r,
-              problemId: `img-${idx + 1}-${Date.now()}`,
-              detectedSubject: r.detectedSubject || '国語',
-            }))
-          : print.problems.map((prob, idx) => {
-                const hit =
-                  aiResult.results.find((r) => r.problemId === prob.id) ||
-                  aiResult.results[idx];
-                if (!hit) {
-                  return {
-                    problemId: prob.id,
-                    detectedQuestion: prob.question,
-                    mark: '△',
-                    studentAnswerRead: '（未記入または判読中）',
-                    reason: 'この問題の解答欄が見当たりませんでした。',
-                    isHandwritingIssue: true,
-                    mistakeTag: '単位・ケアレスミス',
-                    redPenTip: '解答欄を確認しよう',
-                  };
-                }
-                return {
-                  ...hit,
-                  problemId: prob.id,
-                  detectedQuestion: hit.detectedQuestion || prob.question,
-                };
-              });
-        const normalizedPins = (aiResult.redPenAnnotations || []).map((pin, idx) => {
-          if (useDirectImageQuestions) {
-            const matchedRes =
-              normalizedResults[idx] ||
-              normalizedResults.find((r) => r.mark !== '○') ||
-              normalizedResults[0];
-            return { ...pin, problemId: matchedRes?.problemId || pin.problemId };
-          }
-          const prob =
-            print.problems.find((p) => p.id === pin.problemId) ||
-            print.problems[idx] ||
-            print.problems[0];
-          return { ...pin, problemId: prob?.id || pin.problemId };
-        });
-        const circleCount = normalizedResults.filter((r) => r.mark === '○').length;
-        const hanamaruEarned =
-          normalizedResults.length > 0 && circleCount / normalizedResults.length >= 0.8;
-        return {
-          source: 'gemini',
-          hanamaruEarned,
-          ...aiResult,
-          results: normalizedResults,
-          redPenAnnotations: normalizedPins,
-        };
-      }
-    } catch (err) {
-      console.warn('Gemini grading fallback:', err.message);
-      return {
-        source: 'gemini-error',
-        hanamaruEarned: false,
-        handwritingQuality: '未解析',
-        overallComment: 'Gemini APIでの画像解読中にエラーが発生しました。APIキーが正しいかご確認ください。',
-        marginComment: 'Gemini APIエラー（設定タブのAPIキーをご確認ください）',
-        redPenAnnotations: [],
-        results: [
-          {
-            problemId: `img-err-${Date.now()}`,
-            detectedQuestion: 'アップロード画像（AI呼び出しエラー）',
-            mark: '△',
-            studentAnswerRead: '（API呼び出しエラー）',
-            reason: `Gemini APIとの通信でエラーが発生しました。設定タブまたはRender環境変数のAPIキー（AIza...）に余分な空白や誤りがないかご確認ください。（詳細: ${String(err.message || '').slice(0, 120)}）`,
-            isHandwritingIssue: false,
-            mistakeTag: '知識・理解不足',
-            redPenTip: 'Gemini APIキー（AIza...）をご確認ください',
-          },
-        ],
-      };
-    }
   }
 
   // 自社AIエンジンで選択中プリント・画像を総合採点
@@ -1664,7 +1441,7 @@ JSON形式で返してください：
     redPenTip: cleanAppeal ? 'アピール内容を確認し△（部分点）に更新しました' : currentResult.redPenTip,
     reason: cleanAppeal
       ? `別解・考え方のアピール（「${cleanAppeal}」）を記録しました。${problem.answer ? `模範解答「${problem.answer}」とも見比べておこう！` : ''}`
-      : `再確認しましたが、${problem.answer ? `模範解答は「${problem.answer}」となります。` : 'AI再判定にはGemini APIキーの設定が必要です。'}`,
+      : `再確認しましたが、${problem.answer ? `模範解答は「${problem.answer}」となります。` : '自社AI再判定で解答内容を確認しました。'}`,
     verdictMessage: cleanAppeal ? 'アピールを反映して「△」に更新しました！' : '解答内容を確認しました',
   };
 }

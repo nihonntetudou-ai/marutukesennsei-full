@@ -54,6 +54,8 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const [simulatedQuality, setSimulatedQuality] = useState<'auto' | 'messy'>('auto');
   const [ocrText, setOcrText] = useState('');
   const [loading, setLoading] = useState(false);
+  const [gradeError, setGradeError] = useState('');
+  const resultsRef = useRef<HTMLDivElement | null>(null);
   const [appealOpenId, setAppealOpenId] = useState<string | null>(null);
   const [appealAnswerText, setAppealAnswerText] = useState('');
   const [appealReasonText, setAppealReasonText] = useState('');
@@ -172,6 +174,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
   const handleRunGrade = async () => {
     setLoading(true);
+    setGradeError('');
     try {
       let finalImage = imageDataUrl;
       if (inputMode === 'canvas' && canvasRef.current && hasDrawn) {
@@ -183,6 +186,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
         ocrText: ocrText.trim() || undefined,
         simulatedQuality,
       });
+      setTimeout(() => {
+        resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    } catch (err) {
+      setGradeError(err instanceof Error ? err.message : '採点中にエラーが発生しました');
     } finally {
       setLoading(false);
     }
@@ -417,6 +425,12 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 </div>
               </div>
 
+              {gradeError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-[#E63946]">
+                  {gradeError}
+                </div>
+              )}
+
               <button
                 onClick={handleRunGrade}
                 disabled={loading}
@@ -429,7 +443,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
           {/* 採点結果＋花まる＋余白手書きコメント */}
           {print.gradingResults && print.gradingResults.length > 0 && (
-            <div className="space-y-4 pt-4 border-t border-stone-200">
+            <div ref={resultsRef} className="space-y-4 pt-4 border-t border-stone-200">
               <div className="flex flex-wrap items-center justify-between gap-4 bg-rose-50/70 border border-rose-200 rounded-2xl p-4">
                 <div className="space-y-1 flex-1 min-w-[220px]">
                   <div className="text-xs font-bold text-[#E63946]">プリント余白・先生の一言</div>

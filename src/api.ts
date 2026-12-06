@@ -588,8 +588,11 @@ export async function gradeUnderstandingTest(items: {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ items }),
     },
-    10000
+    15000
   );
-  if (!res.ok) throw new Error('テスト採点に失敗しました');
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'テスト採点に失敗しました');
+  }
   return res.json();
 }

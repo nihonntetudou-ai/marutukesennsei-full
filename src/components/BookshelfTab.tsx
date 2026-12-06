@@ -317,6 +317,15 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
             })}
           </div>
 
+          {graded && (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold text-sm text-[#E63946]">
+                採点結果：{okCount} / {activeBook.questions.length} 問正解！
+                {isCleared ? ' 🎉 よくできましたシール獲得！' : '（各問の解説を確認してやり直そう！）'}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-3 pt-2">
             <button
               type="button"
