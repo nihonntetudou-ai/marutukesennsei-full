@@ -11,6 +11,8 @@ import {
   MessageCircle,
   BookOpenCheck,
   Tag,
+  RefreshCw,
+  Ruler,
 } from 'lucide-react';
 import { DailyPrint, MarkStatus, ProblemItem, TeacherPersona } from '../types';
 import { HanamaruStamp, RedPenMark } from './RedPenMark';
@@ -25,6 +27,10 @@ interface GradingModalProps {
     payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
   ) => Promise<void>;
   onOverrideMark: (printId: string, problemId: string, mark: MarkStatus) => Promise<void>;
+  onRecheckItem?: (
+    printId: string,
+    payload: { problemId: string; correctedAnswerText: string; appealComment: string }
+  ) => Promise<void>;
   onOpenChat: (ctx: {
     problem: ProblemItem;
     studentAnswerRead?: string;
@@ -39,6 +45,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   onClose,
   onSubmitGrade,
   onOverrideMark,
+  onRecheckItem,
   onOpenChat,
   onOpenSimilar,
 }) => {
@@ -46,6 +53,10 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(print.uploadedImageDataUrl);
   const [simulatedQuality, setSimulatedQuality] = useState<'auto' | 'messy'>('auto');
   const [loading, setLoading] = useState(false);
+  const [appealOpenId, setAppealOpenId] = useState<string | null>(null);
+  const [appealAnswerText, setAppealAnswerText] = useState('');
+  const [appealReasonText, setAppealReasonText] = useState('');
+  const [appealBusy, setAppealBusy] = useState(false);
 
   // 手書きキャンバス用 state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -419,6 +430,15 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                       文字のていねいさ：{print.handwritingQuality}
                     </span>
                   )}
+                  {print.layoutDiagnosis && (
+                    <div className="mt-2 rounded-xl bg-white/90 border border-amber-200 px-3 py-2 text-xs text-stone-800 flex items-start gap-2">
+                      <Ruler className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-amber-900">ノートの余白・筆跡レイアウト診断：</span>
+                        <span>{print.layoutDiagnosis}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 {print.hanamaruEarned && <HanamaruStamp size={92} />}
               </div>
@@ -499,8 +519,28 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                         <div className="text-stone-600">{res.reason}</div>
                       </div>
 
-                      {/* 赤ペンタップ即質問 & その場類題ジェネレーター */}
+                      {/* 赤ペンタップ即質問 & 別解再判定 & その場類題ジェネレーター */}
                       <div className="flex flex-wrap gap-2 pt-1">
+                        {res.mark !== '○' && onRecheckItem && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (appealOpenId === res.problemId) {
+                                setAppealOpenId(null);
+                              } else {
+                                setAppealOpenId(res.problemId);
+                                setAppealAnswerText(
+                                  res.studentAnswerRead.startsWith('（') ? '' : res.studentAnswerRead
+                                );
+                                setAppealReasonText('');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            これ合ってるかも？（別解・読み間違い再判定）
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -513,7 +553,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-[#E63946] border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
-                          この赤ペン箇所について先生に質問
+                          先生に質問
                         </button>
                         {res.mark !== '○' && (
                           <button
@@ -522,10 +562,73 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 cursor-pointer"
                           >
                             <BookOpenCheck className="w-3.5 h-3.5" />
-                            その場で類題を解く
+                            類題を解く
                           </button>
                         )}
                       </div>
+
+                      {appealOpenId === res.problemId && onRecheckItem && (
+                        <div className="rounded-xl bg-sky-50/70 border border-sky-200 p-3.5 space-y-2.5 text-xs">
+                          <div className="font-bold text-sky-950">
+                            読み取り文字の訂正・別解アピール（AIが公平に再チェックします）
+                          </div>
+                          <div className="grid sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-bold text-stone-600 mb-1">
+                                実際に書いた解答
+                              </label>
+                              <input
+                                type="text"
+                                value={appealAnswerText}
+                                onChange={(e) => setAppealAnswerText(e.target.value)}
+                                placeholder="例：2/5、春、x = 4 など"
+                                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-stone-600 mb-1">
+                                別解・考え方の説明（任意）
+                              </label>
+                              <input
+                                type="text"
+                                value={appealReasonText}
+                                onChange={(e) => setAppealReasonText(e.target.value)}
+                                placeholder="例：別の言い回しですが同じ意味です"
+                                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAppealOpenId(null)}
+                              className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-stone-600 font-bold cursor-pointer"
+                            >
+                              閉じる
+                            </button>
+                            <button
+                              type="button"
+                              disabled={appealBusy}
+                              onClick={async () => {
+                                setAppealBusy(true);
+                                try {
+                                  await onRecheckItem(print.id, {
+                                    problemId: res.problemId,
+                                    correctedAnswerText: appealAnswerText,
+                                    appealComment: appealReasonText,
+                                  });
+                                  setAppealOpenId(null);
+                                } finally {
+                                  setAppealBusy(false);
+                                }
+                              }}
+                              className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+                            >
+                              {appealBusy ? '再判定中...' : 'AI先生に再チェックしてもらう'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

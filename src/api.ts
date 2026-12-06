@@ -347,6 +347,28 @@ export async function updateGradeItemMark(
   }
 }
 
+export async function recheckGradeItem(
+  printId: string,
+  payload: { problemId: string; correctedAnswerText: string; appealComment: string }
+): Promise<{
+  print: DailyPrint;
+  wrongBank: AppState['wrongBank'];
+  verdictMessage: string;
+}> {
+  const res = await fastFetch(
+    `${getBaseUrl()}/prints/${printId}/recheck-item`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    },
+    30000
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '再判定に失敗しました');
+  return data;
+}
+
 export async function resolveWrongItem(wrongId: string, resolved = true) {
   try {
     const res = await fastFetch(`${getBaseUrl()}/wrong-bank/${wrongId}/resolve`, {

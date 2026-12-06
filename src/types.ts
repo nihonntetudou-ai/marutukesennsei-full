@@ -34,6 +34,7 @@ export interface ProblemItem {
   akitaTag: string;
   question: string;
   hint: string;
+  hint2?: string;
   answer: string;
   explanation: string;
   estimatedMinutes: number;
@@ -76,6 +77,7 @@ export interface DailyPrint {
   uploadedImageDataUrl?: string;
   gradingResults?: GradingResultItem[];
   handwritingQuality?: 'きれい' | 'ふつう' | '汚い・読みにくい';
+  layoutDiagnosis?: string;
   overallComment?: string;
   marginComment?: string;
   hanamaruEarned?: boolean;
@@ -111,6 +113,8 @@ export interface SchoolNote {
 
 export type SubjectBalanceMode = 'even' | 'math_focus' | 'language_focus' | 'sci_soc_focus';
 export type MathStyleMode = 'balanced' | 'calc_focus' | 'word_focus';
+export type MoodLevel = 'low' | 'normal' | 'high';
+export type StoryTheme = 'standard' | 'rpg' | 'sports' | 'cooking' | 'mystery';
 
 export interface StudySettings {
   studentName: string;
@@ -123,6 +127,8 @@ export interface StudySettings {
   subjects: Subject[];
   subjectBalance?: SubjectBalanceMode;
   mathStyle?: MathStyleMode;
+  moodLevel?: MoodLevel;
+  storyTheme?: StoryTheme;
   reminderEnabled: boolean;
   reminderTime: string;
   geminiApiKey: string;

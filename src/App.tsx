@@ -13,6 +13,8 @@ import {
   Crown,
   ClipboardCheck,
   Download,
+  Headphones,
+  Share2,
 } from 'lucide-react';
 import {
   createSchoolNote,
@@ -22,6 +24,7 @@ import {
   generateWeeklyPrints,
   gradePrint,
   markPrintAsPrinted,
+  recheckGradeItem,
   resolveWrongItem,
   updateGradeItemMark,
   updateSettings,
@@ -160,11 +163,20 @@ export function App() {
     }
   };
 
-  const handleGenerateWeek = async () => {
+  const handleGenerateWeek = async (overrideSettings?: StudySettings) => {
     setGenerating(true);
     try {
-      const res = await generateWeeklyPrints(state.settings);
-      setState((prev) => (prev ? { ...prev, weeklyPrints: res.weeklyPrints } : prev));
+      const targetSettings = overrideSettings || state.settings;
+      const res = await generateWeeklyPrints(targetSettings);
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              settings: targetSettings,
+              weeklyPrints: res.weeklyPrints,
+            }
+          : prev
+      );
       showToast('新しい1週間分のプリントを作成しました！');
     } finally {
       setGenerating(false);
@@ -177,7 +189,9 @@ export function App() {
       prev
         ? {
             ...prev,
-            weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? updated : p)),
+            weeklyPrints: prev.weeklyPrints.map((p) =>
+              p.id === printId || p.dayIndex === updated.dayIndex ? updated : p
+            ),
           }
         : prev
     );
@@ -193,7 +207,9 @@ export function App() {
         prev
           ? {
               ...prev,
-              weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? res.print : p)),
+              weeklyPrints: prev.weeklyPrints.map((p) =>
+                p.id === printId || p.dayIndex === res.print.dayIndex ? res.print : p
+              ),
               wrongBank: res.wrongBank,
               schoolNotes: res.schoolNotes ?? prev.schoolNotes,
               lastAdvice: res.lastAdvice !== undefined ? res.lastAdvice : prev.lastAdvice,
@@ -217,12 +233,38 @@ export function App() {
       prev
         ? {
             ...prev,
-            weeklyPrints: prev.weeklyPrints.map((p) => (p.id === printId ? res.print : p)),
+            weeklyPrints: prev.weeklyPrints.map((p) =>
+              p.id === printId || p.dayIndex === res.print.dayIndex ? res.print : p
+            ),
             wrongBank: res.wrongBank,
           }
         : prev
     );
     setGradingTarget(res.print);
+  };
+
+  const handleRecheckItem = async (
+    printId: string,
+    payload: { problemId: string; correctedAnswerText: string; appealComment: string }
+  ) => {
+    try {
+      const res = await recheckGradeItem(printId, payload);
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              weeklyPrints: prev.weeklyPrints.map((p) =>
+                p.id === printId || p.dayIndex === res.print.dayIndex ? res.print : p
+              ),
+              wrongBank: res.wrongBank,
+            }
+          : prev
+      );
+      setGradingTarget(res.print);
+      showToast(res.verdictMessage || '再判定しました！');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '再判定エラーが発生しました');
+    }
   };
 
   const handleResolveWrong = async (wrongId: string, resolved: boolean) => {
@@ -279,7 +321,76 @@ export function App() {
 
   const [studySeconds, setStudySeconds] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [ambientOn, setAmbientOn] = useState(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
+
+  const toggleAmbientSound = () => {
+    if (ambientOn) {
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+      setAmbientOn(false);
+      return;
+    }
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctx();
+      const bufferSize = 2 * ctx.sampleRate;
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      let lastOut = 0.0;
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+        output[i] = (lastOut + 0.02 * white) / 1.02;
+        lastOut = output[i];
+        output[i] *= 1.8;
+      }
+      const brownNoise = ctx.createBufferSource();
+      brownNoise.buffer = noiseBuffer;
+      brownNoise.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 420;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.08;
+      brownNoise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      brownNoise.start(0);
+      audioCtxRef.current = ctx;
+      setAmbientOn(true);
+      if (!timerRunning) setTimerRunning(true);
+      showToast('集中雨音BGMをONにしました（YouTubeを開かず集中できます）');
+    } catch {
+      showToast('このブラウザでは環境音を再生できませんでした');
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      audioCtxRef.current?.close().catch(() => {});
+    };
+  }, []);
+
+  const handleShareProudProgress = async () => {
+    const mins = Math.max(1, Math.floor(studySeconds / 60));
+    const cleared = state?.wrongBank.filter((w) => w.resolved).length || 0;
+    const text = `【丸つけ先生 がんばり報告✨】\n${state?.settings.studentName || '生徒'}さんが今日 ${
+      studySeconds >= 60 ? `${mins}分間集中して` : ''
+    }勉強に取り組みました！（今週の達成 ${gradedDaysCount}/7日・苦手撃破 ${cleared}問）ぜひ褒めてあげてください！`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: '丸つけ先生 がんばり報告', text });
+        return;
+      } catch {}
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('がんばり報告文をコピーしました！LINE等で親に送れます✨');
+    } catch {
+      showToast(text);
+    }
+  };
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -472,12 +583,35 @@ export function App() {
             {studySeconds > 0 && (
               <button
                 type="button"
-                onClick={() => { setTimerRunning(false); setStudySeconds(0); }}
+                onClick={() => {
+                  setTimerRunning(false);
+                  setStudySeconds(0);
+                }}
                 className="text-[11px] text-stone-500 hover:text-stone-800 underline cursor-pointer"
               >
                 リセット
               </button>
             )}
+            <button
+              type="button"
+              onClick={toggleAmbientSound}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border cursor-pointer transition ${
+                ambientOn
+                  ? 'bg-sky-600 text-white border-sky-600'
+                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>{ambientOn ? '雨音BGM ON' : '集中BGM'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleShareProudProgress}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>親に自慢報告</span>
+            </button>
           </div>
 
           {access.tier === 'free' && !freeBannerDismissed && (
@@ -597,6 +731,7 @@ export function App() {
           onClose={() => setGradingTarget(null)}
           onSubmitGrade={handleSubmitGrade}
           onOverrideMark={handleOverrideMark}
+          onRecheckItem={handleRecheckItem}
           onOpenChat={(ctx) =>
             requireProFeature('赤ペン先生に即質問', () => setChatTarget(ctx))
           }

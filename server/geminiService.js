@@ -147,20 +147,120 @@ function parseDataUrl(dataUrl) {
   return { mimeType, data: cleanB64 };
 }
 
+const STORY_THEME_CONFIG = {
+  standard: { label: '標準', promptNote: '', swaps: [] },
+  rpg: {
+    label: 'RPG冒険',
+    promptNote: '文章題や応用問題の場面設定を「RPGの冒険（勇者・魔法の巻物・回復ポーション・ダンジョン探索など）」のワクワクする世界観に自然に置き換えて作成してください（学習単元・計算式・難易度は変えないこと）。',
+    swaps: [
+      ['あめ', '回復ポーション'],
+      ['りんご', '命のきのみ'],
+      ['みかん', '魔力のの実'],
+      ['ノート', '魔法の巻物'],
+      ['えんぴつ', '魔法の杖'],
+      ['公園', 'はじまりの草原'],
+      ['図書館', '王立魔導書庫'],
+    ],
+  },
+  sports: {
+    label: 'スポーツ試合',
+    promptNote: '文章題や応用問題の場面設定を「スポーツの試合・部活の作戦・スタジアム」の世界観に自然に置き換えて作成してください（学習単元・計算式・難易度は変えないこと）。',
+    swaps: [
+      ['あめ', 'エナジーゼリー'],
+      ['りんご', 'スポーツドリンク'],
+      ['ノート', '作戦ボード'],
+      ['公園', '総合スタジアム'],
+    ],
+  },
+  cooking: {
+    label: '料理・スイーツ',
+    promptNote: '文章題や応用問題の場面設定を「料理・パティシエのスイーツ作り・カフェレシピ」の世界観に自然に置き換えて作成してください（学習単元・計算式・難易度は変えないこと）。',
+    swaps: [
+      ['あめ', 'マカロン'],
+      ['りんご', '完熟いちご'],
+      ['みかん', 'オレンジタルト'],
+      ['ノート', 'レシピ帳'],
+    ],
+  },
+  mystery: {
+    label: 'ミステリー探偵',
+    promptNote: '文章題や応用問題の場面設定を「名探偵の謎解き・暗号解読・調査記録」の世界観に自然に置き換えて作成してください（学習単元・計算式・難易度は変えないこと）。',
+    swaps: [
+      ['あめ', '手がかりチップ'],
+      ['ノート', '極秘調査ファイル'],
+      ['図書館', '古文書アーカイブ'],
+    ],
+  },
+};
+
+function buildSecondHint(prob) {
+  if (prob.hint2) return prob.hint2;
+  const ans = String(prob.answer || '').trim();
+  const exp = String(prob.explanation || '').trim();
+  if (exp) {
+    const firstSentence = exp.split('。')[0];
+    if (firstSentence && !firstSentence.includes(ans)) {
+      return `${firstSentence}。`;
+    }
+  }
+  if (ans.length >= 2) {
+    return `答えのヒント：先頭は「${ans.slice(0, 1)}…」から始まるよ（全${ans.length}文字前後）。`;
+  }
+  return '問題の数字や条件に線を引いて、1行目の式だけ書いてみよう！';
+}
+
+function decoratePrintsWithThemeAndHints(prints = [], storyTheme = 'standard', moodLevel = 'normal') {
+  const cfg = STORY_THEME_CONFIG[storyTheme] || STORY_THEME_CONFIG.standard;
+  const moodTag =
+    moodLevel === 'low' ? '【3分サクッと達成】' : moodLevel === 'high' ? '【やる気MAX挑戦】' : '';
+
+  return prints.map((day) => ({
+    ...day,
+    title: `${moodTag}${day.title}`,
+    problems: (day.problems || []).map((p) => {
+      let q = String(p.question || '');
+      if (storyTheme !== 'standard' && cfg.swaps.length > 0 && (p.subject === '算数・数学' || p.subject === '理科')) {
+        for (const [from, to] of cfg.swaps) {
+          q = q.split(from).join(to);
+        }
+        if (!q.startsWith('【') && /人|個|こ|円|cm|分|速/.test(q)) {
+          q = `【${cfg.label}ミッション】${q}`;
+        }
+      }
+      return {
+        ...p,
+        question: q,
+        hint2: buildSecondHint(p),
+      };
+    }),
+  }));
+}
+
 export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank }) {
-  const apiKey = settings?.allowAiApi === true ? (settings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
-  if (!apiKey || Number(settings.dailyProblemCount) > 20) {
+  const mood = settings?.moodLevel || 'normal';
+  const storyTheme = settings?.storyTheme || 'standard';
+  const effectiveSettings = {
+    ...settings,
+    dailyProblemCount:
+      mood === 'low' ? Math.min(3, Number(settings.dailyProblemCount) || 3) : settings.dailyProblemCount,
+    difficulty:
+      mood === 'low' ? '基礎' : mood === 'high' ? '応用' : settings.difficulty,
+  };
+
+  const apiKey = effectiveSettings?.allowAiApi === true ? (effectiveSettings.geminiApiKey || process.env.GEMINI_API_KEY) : '';
+  if (!apiKey || Number(effectiveSettings.dailyProblemCount) > 20) {
+    const rawPrints = buildWeeklyProblems({
+      grade: effectiveSettings.grade,
+      difficulty: effectiveSettings.difficulty,
+      subjects: effectiveSettings.subjects,
+      dailyProblemCount: effectiveSettings.dailyProblemCount,
+      includeElementaryEnglish: effectiveSettings.includeElementaryEnglish,
+      schoolNotes,
+      wrongBank,
+    });
     return {
       source: 'builtin',
-      prints: buildWeeklyProblems({
-        grade: settings.grade,
-        difficulty: settings.difficulty,
-        subjects: settings.subjects,
-        dailyProblemCount: settings.dailyProblemCount,
-        includeElementaryEnglish: settings.includeElementaryEnglish,
-        schoolNotes,
-        wrongBank,
-      }),
+      prints: decoratePrintsWithThemeAndHints(rawPrints, storyTheme, mood),
     };
   }
 
@@ -183,18 +283,19 @@ export async function generateWeeklyPrints({ settings, schoolNotes, wrongBank })
       .map((w) => `・[${w.problem.subject}/${w.problem.unit}] (${w.mark}) ${w.problem.question.slice(0, 60)}`)
       .join('\n');
 
-    const prefName = settings.targetPrefecture || '秋田県';
+    const prefName = effectiveSettings.targetPrefecture || '秋田県';
+    const themeInstruction = STORY_THEME_CONFIG[storyTheme]?.promptNote || '';
     const prompt = `あなたは「丸つけ先生」という学習アプリのAI講師です。
 ${prefName}の公立高校入試および模試の過去問傾向をベースに、対象学年に合わせた「1週間分（7日分）」の完全オリジナル学習プリントを作成してください。
-【最重要ルール】
+${themeInstruction ? `【世界観カスタム指定】\n${themeInstruction}\n` : ''}【最重要ルール】
 - 7日間のすべての問題を通じて、同じ問題文・同じ計算・同じ語句の重複は絶対に禁止です。
 - 1問ごとに異なる数値・異なる題材・異なる切り口で考えて作成してください。
 
 【生徒設定】
-- 学年: ${settings.grade}
-- 難易度: ${settings.difficulty}
-- 1日あたりの問題数: ${settings.dailyProblemCount}問
-- 1日の目標時間: ${settings.dailyTargetMinutes}分
+- 学年: ${effectiveSettings.grade}
+- 難易度: ${effectiveSettings.difficulty}
+- 1日あたりの問題数: ${effectiveSettings.dailyProblemCount}問
+- 1日の目標時間: ${effectiveSettings.dailyTargetMinutes}分
 - 対象教科: ${activeSubjects.join('、')}
 - 教科バランス方針: ${settings.subjectBalance === 'math_focus' ? '算数・数学をやや多め、他教科もバランス良く' : settings.subjectBalance === 'language_focus' ? '国語・英語をやや多め、他教科もバランス良く' : settings.subjectBalance === 'sci_soc_focus' ? '理科・社会をやや多め、他教科もバランス良く' : '全対象教科を厳密に均等配分（例：5教科5問なら各教科1問ずつ）'}
 - 算数・数学の出題比率: ${settings.mathStyle === 'calc_focus' ? '計算問題中心' : settings.mathStyle === 'word_focus' ? '文章題・図形・応用中心' : '計算と文章題を半々でバランス良く'}
@@ -271,7 +372,7 @@ ${wrongSummary || '特になし'}
         dateStr,
         title: `Day ${d}（${dateStr}）${settings.grade} ${settings.difficulty}プリント`,
         grade: settings.grade,
-        difficulty: settings.difficulty,
+        difficulty: effectiveSettings.difficulty,
         status: '未印刷',
         problems: mapped.slice(0, targetCount),
       };
@@ -281,11 +382,14 @@ ${wrongSummary || '特になし'}
       // 第2段階：AIによる検品・重複チェック・再検算（問題が同じ・計算誤りがあればAIが自動で差し替え）
       const verifiedPrints = await verifyAndDeduplicatePrintsWithAI({
         prints,
-        settings,
+        settings: effectiveSettings,
         activeSubjects,
         apiKey,
       });
-      return { source: 'gemini-verified', prints: verifiedPrints };
+      return {
+        source: 'gemini-verified',
+        prints: decoratePrintsWithThemeAndHints(verifiedPrints, storyTheme, mood),
+      };
     }
   } catch (err) {
     console.warn('Gemini weekly generation fallback:', err.message);
@@ -293,19 +397,23 @@ ${wrongSummary || '特になし'}
 
   return {
     source: 'builtin-verified',
-    prints: enforceUniqueAcrossWeek(
-      buildWeeklyProblems({
-        grade: settings.grade,
-        difficulty: settings.difficulty,
-        subjects: settings.subjects,
-        dailyProblemCount: settings.dailyProblemCount,
-        includeElementaryEnglish: settings.includeElementaryEnglish,
-        subjectBalance: settings.subjectBalance || 'even',
-        mathStyle: settings.mathStyle || 'balanced',
-        schoolNotes,
-        wrongBank,
-      }),
-      settings
+    prints: decoratePrintsWithThemeAndHints(
+      enforceUniqueAcrossWeek(
+        buildWeeklyProblems({
+          grade: effectiveSettings.grade,
+          difficulty: effectiveSettings.difficulty,
+          subjects: effectiveSettings.subjects,
+          dailyProblemCount: effectiveSettings.dailyProblemCount,
+          includeElementaryEnglish: effectiveSettings.includeElementaryEnglish,
+          subjectBalance: effectiveSettings.subjectBalance || 'even',
+          mathStyle: effectiveSettings.mathStyle || 'balanced',
+          schoolNotes,
+          wrongBank,
+        }),
+        effectiveSettings
+      ),
+      storyTheme,
+      mood
     ),
   };
 }
@@ -454,6 +562,7 @@ JSON形式で全問漏れなく返してください（画像に5問あればres
 {
   "matchesReferencePrint": false,
   "handwritingQuality": "きれい | ふつう | 汚い・読みにくい",
+  "layoutDiagnosis": "ノートの余白・途中式の縦揃え・筆算の位ズレ・図の大きさなど紙面の使い方に関する具体的な良い点と改善アドバイス（60字以内）",
   "overallComment": "総評（選択された先生キャラクターの口調）",
   "marginComment": "プリント余白の赤ペン一言コメント（35字以内）",
   "results": [
@@ -1259,4 +1368,93 @@ JSON配列形式で返してください:
   }
 
   return { source: 'local', results: localResults };
+}
+
+export async function recheckGradedItem({
+  problem,
+  isPhotoDetected = false,
+  currentResult,
+  correctedAnswerText,
+  appealComment,
+  settings,
+}) {
+  const apiKey = settings?.allowAiApi === true ? (settings?.geminiApiKey || process.env.GEMINI_API_KEY) : '';
+  const persona = getPersona(settings);
+  const cleanAns = String(correctedAnswerText ?? currentResult?.studentAnswerRead ?? '').trim();
+  const cleanAppeal = String(appealComment || '').trim();
+
+  if (apiKey) {
+    try {
+      const prompt = `あなたは生徒に寄り添う公平な「丸つけ先生」です。
+AI自動採点に対して、生徒から「読み取り間違いの訂正」または「別解・言い換えのアピール」が届きました。
+模範解答とまったく同じ言い回しでなくても、数学的に同値な別解・国語や英語や理社で意味や条件を満たす表現であれば、積極的に「○（正解）」または「△（部分点）」に再判定してください。
+
+【先生のキャラクター】
+${persona.name}：${persona.toneInstruction}
+
+【問題】
+教科: ${problem.subject} / 単元: ${problem.unit}
+問題文: ${problem.question}
+模範解答: ${isPhotoDetected ? '（写真から読み取った問題のため、問題文から正しい答えを導出して判定してください）' : problem.answer}
+
+【前回のAI判定】
+判定: ${currentResult.mark} / 前回の読み取り: ${currentResult.studentAnswerRead} / 前回の理由: ${currentResult.reason}
+
+【生徒からの再判定アピール】
+実際に書いた解答: ${cleanAns || '（変更なし）'}
+生徒のコメント・別解の説明: ${cleanAppeal || '（読み取り直してください）'}
+
+JSON形式で返してください：
+{
+  "mark": "○ | △ | ×",
+  "studentAnswerRead": "確定した生徒の解答",
+  "redPenTip": "再判定の短い一言（30字以内）",
+  "reason": "なぜ○（または△・×）になったかの丁寧で納得感のある説明",
+  "verdictMessage": "トースト通知用の短い結果メッセージ（例：別解として正解（○）に更新しました！）"
+}`;
+      const aiRes = await callGemini(apiKey, [{ text: prompt }], true, true);
+      if (aiRes && ['○', '△', '×'].includes(aiRes.mark)) {
+        return {
+          mark: aiRes.mark,
+          studentAnswerRead: aiRes.studentAnswerRead || cleanAns,
+          redPenTip: aiRes.redPenTip || '再判定しました！',
+          reason: aiRes.reason || currentResult.reason,
+          verdictMessage: aiRes.verdictMessage || `再判定結果：「${aiRes.mark}」に更新しました！`,
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini recheck fallback:', err.message);
+    }
+  }
+
+  // ローカル等価チェック（内蔵プリント問題のみ模範解答と比較）
+  if (!isPhotoDetected && problem.answer) {
+    const normStudent = normalizeExpr(cleanAns).replace(/[\s。、,.]/g, '');
+    const normExpected = normalizeExpr(problem.answer).replace(/[\s。、,.]/g, '');
+    const numS = extractPrimaryNumber(cleanAns);
+    const numE = extractPrimaryNumber(problem.answer);
+    const isMatch =
+      (normStudent.length > 0 && (normExpected.includes(normStudent) || normStudent.includes(normExpected))) ||
+      (numS !== null && numE !== null && Math.abs(numS - numE) < 0.001);
+
+    if (isMatch) {
+      return {
+        mark: '○',
+        studentAnswerRead: cleanAns,
+        redPenTip: '読み取り修正を確認！バッチリ正解です！',
+        reason: `あなたの解答「${cleanAns}」は正解と一致しています！教えてくれてありがとう！`,
+        verdictMessage: '正解（○）に更新しました！',
+      };
+    }
+  }
+
+  return {
+    mark: cleanAppeal.length >= 4 ? '△' : currentResult.mark,
+    studentAnswerRead: cleanAns || currentResult.studentAnswerRead,
+    redPenTip: cleanAppeal ? 'アピール内容を確認し△（部分点）に更新しました' : currentResult.redPenTip,
+    reason: cleanAppeal
+      ? `別解・考え方のアピール（「${cleanAppeal}」）を記録しました。${problem.answer ? `模範解答「${problem.answer}」とも見比べておこう！` : ''}`
+      : `再確認しましたが、${problem.answer ? `模範解答は「${problem.answer}」となります。` : 'AI再判定にはGemini APIキーの設定が必要です。'}`,
+    verdictMessage: cleanAppeal ? 'アピールを反映して「△」に更新しました！' : '解答内容を確認しました',
+  };
 }

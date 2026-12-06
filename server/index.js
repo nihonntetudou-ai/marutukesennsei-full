@@ -14,6 +14,7 @@ import {
   generateWeeklyPrints,
   gradeStepByStepTest,
   gradeUploadedPrint,
+  recheckGradedItem,
 } from './geminiService.js';
 import { generateProblemsFromTemplates } from './problemGenerator.js';
 import { generateQrSvg } from './qr.js';
@@ -1001,6 +1002,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     print.uploadedImageDataUrl = imageDataUrl;
   }
   print.handwritingQuality = grading.handwritingQuality;
+  print.layoutDiagnosis = grading.layoutDiagnosis || '';
   print.overallComment = grading.overallComment;
   print.marginComment = grading.marginComment;
   print.hanamaruEarned = grading.hanamaruEarned;
@@ -1168,6 +1170,79 @@ app.patch('/api/prints/:id/grade-item', (req, res) => {
 
   saveStore(store);
   res.json({ print, wrongBank: db.wrongBank });
+});
+
+app.post('/api/prints/:id/recheck-item', async (req, res) => {
+  const store = loadStore();
+  const { user, db } = resolveUser(req, store);
+  const pro = isProActive(req, user);
+  const print = findPrintFlexible(db.weeklyPrints, req.params.id);
+  if (!print || !print.gradingResults) {
+    return res.status(404).json({ error: '採点済みのプリントが見つかりません' });
+  }
+
+  const { problemId, correctedAnswerText, appealComment } = req.body || {};
+  const item = print.gradingResults.find((r) => r.problemId === problemId);
+  if (!item) {
+    return res.status(404).json({ error: '対象の問題が見つかりません' });
+  }
+
+  const validSubjs = ['国語', '算数・数学', '英語', '理科', '社会'];
+  const detectedSubj = validSubjs.includes(item.detectedSubject) ? item.detectedSubject : '国語';
+  const builtinProb = print.problems.find((p) => p.id === problemId);
+  const prob = builtinProb || {
+    id: problemId,
+    subject: detectedSubj,
+    grade: print.grade,
+    difficulty: print.difficulty,
+    unit: '画像直接採点',
+    akitaTag: '写真読み取り採点',
+    question: item.detectedQuestion || '画像から読み取った問題',
+    hint: item.redPenTip || '',
+    answer: '',
+    explanation: item.reason || '',
+    estimatedMinutes: 5,
+  };
+
+  const rechecked = await recheckGradedItem({
+    problem: prob,
+    isPhotoDetected: !builtinProb,
+    currentResult: item,
+    correctedAnswerText,
+    appealComment,
+    settings: { ...db.settings, allowAiApi: pro },
+  });
+
+  item.mark = rechecked.mark;
+  item.studentAnswerRead = rechecked.studentAnswerRead;
+  item.redPenTip = rechecked.redPenTip;
+  item.reason = rechecked.reason;
+  if (rechecked.mark === '○') {
+    item.isHandwritingIssue = false;
+  }
+
+  const circleCount = print.gradingResults.filter((r) => r.mark === '○').length;
+  print.hanamaruEarned =
+    print.gradingResults.length > 0 && circleCount / print.gradingResults.length >= 0.8;
+
+  const existingWrong = db.wrongBank.find(
+    (w) => w.originalPrintId === print.id && w.problem.id === problemId
+  );
+  if (rechecked.mark === '○') {
+    if (existingWrong) existingWrong.resolved = true;
+  } else if (existingWrong) {
+    existingWrong.mark = rechecked.mark;
+    existingWrong.reason = rechecked.reason;
+    existingWrong.redPenTip = rechecked.redPenTip;
+    existingWrong.resolved = false;
+  }
+
+  saveStore(store);
+  res.json({
+    print,
+    wrongBank: db.wrongBank,
+    verdictMessage: rechecked.verdictMessage,
+  });
 });
 
 app.post('/api/wrong-bank/:id/resolve', (req, res) => {

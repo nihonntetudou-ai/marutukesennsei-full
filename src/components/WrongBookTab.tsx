@@ -10,6 +10,10 @@ import {
   BookOpenCheck,
   MessageCircle,
   Tag,
+  Trophy,
+  Scissors,
+  Layers,
+  Volume2,
 } from 'lucide-react';
 import { ProblemItem, StudySettings, WrongProblemRecord } from '../types';
 
@@ -55,6 +59,18 @@ function getForgettingCurveBadge(item: WrongProblemRecord): {
   };
 }
 
+function speakEnglishText(prob: ProblemItem) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const raw = `${prob.question} ${prob.answer}`;
+  const engMatches = raw.match(/[A-Za-z][A-Za-z0-9\s,.?!'"-]{2,}/g);
+  const textToRead = engMatches && engMatches.length > 0 ? engMatches.join('. ') : prob.answer;
+  const utter = new SpeechSynthesisUtterance(textToRead);
+  utter.lang = 'en-US';
+  utter.rate = 0.88;
+  window.speechSynthesis.speak(utter);
+}
+
 export const WrongBookTab: React.FC<WrongBookTabProps> = ({
   wrongBank,
   settings,
@@ -64,6 +80,9 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
 }) => {
   const [filter, setFilter] = useState<'unresolved' | 'revenge' | 'all'>('unresolved');
   const [showAnswers, setShowAnswers] = useState(false);
+  const [redSheetMode, setRedSheetMode] = useState(false);
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [pocketMode, setPocketMode] = useState(false);
 
   const dueRevengeItems = wrongBank.filter(
     (w) => !w.resolved && getForgettingCurveBadge(w).isDue
@@ -76,13 +95,22 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
   });
 
   const unresolvedCount = wrongBank.filter((w) => !w.resolved).length;
+  const resolvedCount = wrongBank.filter((w) => w.resolved).length;
   const triangleCount = wrongBank.filter((w) => !w.resolved && w.mark === '△').length;
   const crossCount = wrongBank.filter((w) => !w.resolved && w.mark === '×').length;
 
   const handlePrintA4 = () => {
+    setPocketMode(false);
     document.body.classList.remove('paper-b5', 'paper-b4');
     document.body.classList.add('paper-a4');
     setTimeout(() => window.print(), 100);
+  };
+
+  const handlePrintPocketCharm = () => {
+    setPocketMode(true);
+    document.body.classList.remove('paper-b5', 'paper-b4');
+    document.body.classList.add('paper-a4');
+    setTimeout(() => window.print(), 140);
   };
 
   return (
@@ -94,25 +122,58 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
               やりっぱなし防止・まちがい復習ストック
             </h2>
             <p className="text-sm text-stone-500 mt-0.5">
-              エビングハウスの忘却曲線（3日後・7日後）でリベンジ通知！間違いだけのA4復習プリントもそのまま印刷できます。
+              忘却曲線リベンジ・スマホ赤シート暗記・テスト当日の折りたたみお守りシート印刷に対応しています。
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
+              onClick={() => {
+                const next = !redSheetMode;
+                setRedSheetMode(next);
+                if (next) {
+                  setPocketMode(false);
+                  setRevealedIds({});
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                redSheetMode
+                  ? 'bg-[#E63946] text-white border-[#E63946] shadow-xs'
+                  : 'bg-rose-50 text-[#E63946] border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              {redSheetMode ? '赤シート暗記 ON' : '赤シート暗記'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowAnswers((v) => !v)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
             >
               {showAnswers ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               {showAnswers ? '解答を隠す' : '解答を表示'}
             </button>
+
             <button
+              type="button"
+              onClick={handlePrintPocketCharm}
+              disabled={visibleItems.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold text-xs disabled:opacity-40 cursor-pointer"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              お守りシート印刷
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrintA4}
               disabled={visibleItems.length === 0}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E63946] text-white font-semibold text-sm hover:bg-rose-700 disabled:opacity-40 transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E63946] text-white font-semibold text-xs hover:bg-rose-700 disabled:opacity-40 transition cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              間違いだけA4復習プリント出力
+              復習プリント印刷
             </button>
           </div>
         </div>
@@ -142,34 +203,55 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
               未解決：{unresolvedCount}問
             </span>
             <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-              △（惜しい・文字）：{triangleCount}問
+              △（惜しい）：{triangleCount}問
             </span>
             <span className="px-3 py-1 rounded-full bg-stone-100 text-stone-700 border border-stone-200 font-semibold">
               ×（不正解）：{crossCount}問
             </span>
+            {resolvedCount > 0 && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                <Trophy className="w-3.5 h-3.5 text-emerald-600" />
+                苦手撃破：{resolvedCount}問クリア！
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl text-xs font-semibold">
             <button
-              onClick={() => setFilter('unresolved')}
+              onClick={() => {
+                setPocketMode(false);
+                setFilter('unresolved');
+              }}
               className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                filter === 'unresolved' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-500'
+                !pocketMode && filter === 'unresolved'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-500'
               }`}
             >
               未クリア
             </button>
             <button
-              onClick={() => setFilter('revenge')}
+              onClick={() => {
+                setPocketMode(false);
+                setFilter('revenge');
+              }}
               className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                filter === 'revenge' ? 'bg-white text-[#E63946] shadow-xs' : 'text-stone-500'
+                !pocketMode && filter === 'revenge'
+                  ? 'bg-white text-[#E63946] shadow-xs'
+                  : 'text-stone-500'
               }`}
             >
               3日/7日リベンジ ({dueRevengeItems.length})
             </button>
             <button
-              onClick={() => setFilter('all')}
+              onClick={() => {
+                setPocketMode(false);
+                setFilter('all');
+              }}
               className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                filter === 'all' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-500'
+                !pocketMode && filter === 'all'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-500'
               }`}
             >
               すべて
@@ -181,12 +263,56 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
       {visibleItems.length === 0 ? (
         <div className="bg-white rounded-2xl border border-stone-200 p-10 text-center space-y-2">
           <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-          <p className="font-bold text-stone-800">
-            表示するまちがい・△問題はありません！
-          </p>
+          <p className="font-bold text-stone-800">表示するまちがい・△問題はありません！</p>
           <p className="text-sm text-stone-500">
             プリントを採点すると、△・×の問題がここに自動ストックされ、3日後・7日後に復習できます。
           </p>
+        </div>
+      ) : pocketMode ? (
+        /* ========== テスト当日の朝用・4つ折りポケットお守りシート ========== */
+        <div className="school-sheet p-6 space-y-4">
+          <div className="flex items-center justify-between border-b-2 border-stone-800 pb-2">
+            <div>
+              <h3 className="font-extrabold text-base text-stone-900 font-maru">
+                ✂️ テスト当日の朝用・折りたたみお守りシート（4つ折りポケットサイズ）
+              </h3>
+              <p className="text-[11px] text-stone-500">
+                点線で十字に4つ折りするとポケットや筆箱に入れてテスト直前に見返せます
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPocketMode(false)}
+              className="no-print px-3 py-1 rounded-lg border border-stone-300 text-xs font-bold text-stone-700 cursor-pointer"
+            >
+              通常表示に戻す
+            </button>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-0 border-2 border-stone-800">
+            {visibleItems.slice(0, 8).map((item, idx) => (
+              <div
+                key={item.id}
+                className="p-3.5 border border-dashed border-stone-400 space-y-1.5 text-xs"
+              >
+                <div className="flex items-center justify-between font-bold">
+                  <span className="text-[#E63946]">
+                    #{idx + 1} [{item.problem.subject}] {item.problem.unit}
+                  </span>
+                  <span className="text-[10px] text-stone-500">{item.mistakeTag || '要チェック'}</span>
+                </div>
+                <div className="text-stone-800 font-medium line-clamp-2">
+                  Q. {item.problem.question}
+                </div>
+                <div className="font-extrabold text-stone-900 bg-amber-50 px-2 py-1 rounded">
+                  A. {item.problem.answer}
+                </div>
+                <div className="text-[11px] text-[#E63946] font-hand">
+                  ★鉄則：{item.redPenTip || item.reason}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="school-sheet p-6 md:p-8 space-y-5">
@@ -204,6 +330,7 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
           <div className="space-y-4">
             {visibleItems.map((item, idx) => {
               const curve = getForgettingCurveBadge(item);
+              const isRevealed = Boolean(revealedIds[item.id]);
               return (
                 <div
                   key={item.id}
@@ -236,12 +363,24 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
                             {item.mistakeTag}
                           </span>
                         )}
-                        <span className={`no-print text-[11px] px-2 py-0.5 rounded-full border font-semibold ${curve.tone}`}>
+                        <span
+                          className={`no-print text-[11px] px-2 py-0.5 rounded-full border font-semibold ${curve.tone}`}
+                        >
                           {curve.label}
                         </span>
                       </div>
 
                       <div className="no-print flex flex-wrap items-center gap-1.5">
+                        {item.problem.subject === '英語' && (
+                          <button
+                            type="button"
+                            onClick={() => speakEnglishText(item.problem)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            発音
+                          </button>
+                        )}
                         <button
                           onClick={() => onOpenSimilar(item.problem)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 cursor-pointer"
@@ -272,12 +411,12 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
                           {item.resolved ? (
                             <>
                               <RotateCcw className="w-3.5 h-3.5" />
-                              クリア済
+                              撃破済！
                             </>
                           ) : (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                              クリア！
+                              苦手撃破！
                             </>
                           )}
                         </button>
@@ -291,15 +430,47 @@ export const WrongBookTab: React.FC<WrongBookTabProps> = ({
 
                     <div className="q-text">{item.problem.question}</div>
 
-                    <div className="school-answer-box" style={{ marginLeft: 0 }}>
-                      <span className="box-label">リベンジ解答欄（途中式も丁寧に書こう）</span>
-                    </div>
-
-                    {showAnswers && (
-                      <div className="school-answer-reveal" style={{ marginLeft: 0 }}>
-                        <div className="answer-label">【正解】{item.problem.answer}</div>
-                        <div className="explanation">{item.problem.explanation}</div>
+                    {/* 赤シート暗記モード or 通常解答欄 */}
+                    {redSheetMode ? (
+                      <div className="no-print pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                          }
+                          className={`w-full text-left rounded-xl px-4 py-3 text-sm font-bold border transition cursor-pointer ${
+                            isRevealed
+                              ? 'bg-emerald-50 border-emerald-300 text-stone-900'
+                              : 'bg-[#E63946] border-[#E63946] text-white shadow-xs'
+                          }`}
+                        >
+                          {isRevealed ? (
+                            <div className="space-y-1">
+                              <div>【正解】{item.problem.answer}</div>
+                              {item.problem.explanation && (
+                                <div className="text-xs font-normal text-stone-600">
+                                  {item.problem.explanation}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span>🟥 赤シートで隠しています（タップして答えをめくる）</span>
+                          )}
+                        </button>
                       </div>
+                    ) : (
+                      <>
+                        <div className="school-answer-box" style={{ marginLeft: 0 }}>
+                          <span className="box-label">リベンジ解答欄（途中式も丁寧に書こう）</span>
+                        </div>
+
+                        {showAnswers && (
+                          <div className="school-answer-reveal" style={{ marginLeft: 0 }}>
+                            <div className="answer-label">【正解】{item.problem.answer}</div>
+                            <div className="explanation">{item.problem.explanation}</div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
