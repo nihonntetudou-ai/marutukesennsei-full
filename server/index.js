@@ -291,7 +291,7 @@ function authRateLimit(req, res, next) {
   next();
 }
 
-const FREE_DEMO_MODE = process.env.FREE_DEMO_MODE !== 'false';
+const FREE_DEMO_MODE = process.env.FREE_DEMO_MODE === 'true';
 
 function isProActive(req, user) {
   if (FREE_DEMO_MODE) return true;
@@ -583,10 +583,13 @@ app.put('/api/account/plan', (req, res) => {
   if (!['free', 'app_pro'].includes(plan)) {
     return res.status(400).json({ error: '不正なプランです' });
   }
+  if (plan === 'app_pro' && (!user || user.id === 'guest')) {
+    return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
+  }
   if (plan === 'app_pro' && req.headers['x-app-env'] !== 'app') {
     return res
       .status(403)
-      .json({ error: 'アプリ版プランの契約（Apple Pay）はiPhone/iPadアプリ内でのみ行えます' });
+      .json({ error: 'Webブラウザからは契約手続き画面よりお申し込みください' });
   }
   user.plan = plan;
   if (plan === 'app_pro') {
@@ -644,6 +647,9 @@ app.post('/api/auth/oauth', authRateLimit, (req, res) => {
 app.post('/api/auth/redeem-code', authRateLimit, (req, res) => {
   const store = loadStore();
   const { user } = resolveUser(req, store);
+  if (!user || user.id === 'guest') {
+    return res.status(401).json({ error: '開発者コードを適用するには先にログインしてください' });
+  }
   const { code } = req.body || {};
   if (!verifyDeveloperPromoCode(code)) {
     return res.status(400).json({ error: 'コードが正しくありません' });
@@ -656,11 +662,98 @@ app.post('/api/auth/redeem-code', authRateLimit, (req, res) => {
   res.json({ user: sanitizeUser(user), message: '開発者コードを確認しました！月額プランが無料で有効になりました。' });
 });
 
-// ================= 本番Web決済セキュリティ（Stripe Checkout 委譲・カード情報非保持） =================
+// ================= 本番Web決済 & ログイン必須プラン契約 API =================
+
+app.post('/api/billing/subscribe', authRateLimit, async (req, res) => {
+  const store = loadStore();
+  const { user } = resolveUser(req, store);
+  if (!user || user.id === 'guest') {
+    return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
+  }
+  const { billingCycle } = req.body || {};
+  const allowedCycles = ['pass_7d', 'advance', 'monthly', 'yearly'];
+  if (!allowedCycles.includes(billingCycle)) {
+    return res.status(400).json({ error: '不正なプラン種別です' });
+  }
+
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  const priceMap = {
+    pass_7d: process.env.STRIPE_PRICE_PASS7D,
+    advance: process.env.STRIPE_PRICE_ADVANCE,
+    monthly: process.env.STRIPE_PRICE_MONTHLY,
+    yearly: process.env.STRIPE_PRICE_YEARLY,
+  };
+  const priceId = priceMap[billingCycle];
+
+  // Stripe本番キー設定時はStripe公式決済画面へ遷移
+  if (stripeKey && priceId) {
+    try {
+      const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
+      const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
+      const safeOrigin = `${proto}://${reqHost}`;
+      const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
+      const body = new URLSearchParams({
+        mode,
+        'line_items[0][price]': priceId,
+        'line_items[0][quantity]': '1',
+        success_url: `${safeOrigin}/?checkout=success`,
+        cancel_url: `${safeOrigin}/?checkout=cancel`,
+        client_reference_id: user.id,
+        'metadata[userId]': user.id,
+        'metadata[billingCycle]': String(billingCycle),
+      });
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: body.toString(),
+      });
+      const data = await stripeRes.json();
+      if (!stripeRes.ok || !data.url) {
+        return res.status(502).json({ error: 'Stripe決済セッションの作成に失敗しました' });
+      }
+      return res.json({ mode: 'stripe', url: data.url });
+    } catch {
+      return res.status(502).json({ error: '決済サービスとの通信に失敗しました' });
+    }
+  }
+
+  // Stripe未設定時（無料デモ契約モード）：ログイン済みアカウントへ契約プランを即時有効化
+  user.plan = 'app_pro';
+  user.billingCycle = billingCycle;
+  user.promoUnlocked = true;
+  if (billingCycle === 'pass_7d') {
+    user.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  } else {
+    delete user.planExpiresAt;
+  }
+  saveStore(store);
+
+  const cycleLabel =
+    billingCycle === 'advance'
+      ? 'アドバンスプラン'
+      : billingCycle === 'pass_7d'
+      ? '7日短期パス'
+      : billingCycle === 'yearly'
+      ? 'プレミアム年額プラン'
+      : 'プレミアム月額プラン';
+  return res.json({
+    mode: 'activated',
+    user: sanitizeUser(user),
+    message: `${user.displayName}さんのアカウントで「${cycleLabel}」の契約が完了しました！`,
+  });
+});
 
 app.post('/api/billing/checkout', authRateLimit, async (req, res) => {
   const store = loadStore();
   const { user } = resolveUser(req, store);
+  if (!user || user.id === 'guest') {
+    return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
+  }
   const { billingCycle } = req.body || {};
   const allowedCycles = ['pass_7d', 'advance', 'monthly', 'yearly'];
   if (!allowedCycles.includes(billingCycle)) {

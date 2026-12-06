@@ -94,7 +94,7 @@ export interface EffectiveAccess {
   reasonLabel: string;
 }
 
-export const FREE_DEMO_MODE = true;
+export const FREE_DEMO_MODE = false;
 
 export function getEffectiveAccess(
   planId: PlanId = 'free',

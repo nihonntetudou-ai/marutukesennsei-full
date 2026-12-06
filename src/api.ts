@@ -159,9 +159,29 @@ export async function startStripeCheckout(billingCycle: BillingCycle): Promise<{
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ billingCycle }),
-  }, 8000);
+  }, 12000);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '決済セッションを開始できませんでした');
+  return data;
+}
+
+export async function subscribePlan(billingCycle: BillingCycle): Promise<{
+  mode: 'stripe' | 'activated';
+  url?: string;
+  user?: UserAccount;
+  message?: string;
+}> {
+  const res = await fastFetch(
+    `${getBaseUrl()}/billing/subscribe`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ billingCycle }),
+    },
+    12000
+  );
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '契約手続きに失敗しました');
   return data;
 }
 

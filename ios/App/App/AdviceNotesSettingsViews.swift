@@ -871,6 +871,7 @@ struct ApplePayPlanSheet: View {
     @State private var selectedCycle: BillingCycle = .advance
     @State private var coordinator = ApplePayCoordinator()
     @State private var promoCodeInput: String = ""
+    @State private var showLoginSheet: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -941,14 +942,37 @@ struct ApplePayPlanSheet: View {
                         .buttonStyle(.plain)
                     }
 
-                    PayWithApplePayButton(selectedCycle == .pass7d ? .buy : .subscribe) {
-                        coordinator.startPayment(cycle: selectedCycle) {
-                            store.activateApplePayPlan(cycle: selectedCycle)
-                            dismiss()
+                    if store.currentUser.id == "guest" {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("プランを契約するにはログインしてください", systemImage: "lock.fill")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(Color.redPen)
+                            Text("Apple・Google・IDでログインするとそのまま契約できます。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button {
+                                showLoginSheet = true
+                            } label: {
+                                Label("ログイン / 新規作成（Apple・Google対応）", systemImage: "person.crop.circle.badge.checkmark")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(Color.black, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .foregroundStyle(.white)
+                            }
                         }
+                        .padding(14)
+                        .officialGlassCard(cornerRadius: 16)
+                    } else {
+                        PayWithApplePayButton(selectedCycle == .pass7d ? .buy : .subscribe) {
+                            coordinator.startPayment(cycle: selectedCycle) {
+                                store.activateApplePayPlan(cycle: selectedCycle)
+                                dismiss()
+                            }
+                        }
+                        .frame(height: 50)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .frame(height: 50)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 8) {
                         Label("開発者コード（月額プラン無料）", systemImage: "ticket.fill")
@@ -959,7 +983,10 @@ struct ApplePayPlanSheet: View {
                                 .textFieldStyle(.roundedBorder)
                                 .textInputAutocapitalization(.characters)
                             Button("適用") {
-                                if store.redeemDeveloperCode(promoCodeInput) {
+                                if store.currentUser.id == "guest" {
+                                    store.showToast("先にログインしてください")
+                                    showLoginSheet = true
+                                } else if store.redeemDeveloperCode(promoCodeInput) {
                                     promoCodeInput = ""
                                     dismiss()
                                 }
@@ -991,6 +1018,10 @@ struct ApplePayPlanSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showLoginSheet) {
+                AccountAuthSheet()
+                    .environmentObject(store)
             }
         }
     }
