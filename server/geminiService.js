@@ -89,7 +89,7 @@ async function callGemini(apiKey, parts, expectJson = false, fastMode = false) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const generationConfig = {
     temperature: fastMode ? 0.2 : 0.3,
-    thinkingConfig: { thinkingBudget: 0 },
+    thinkingConfig: { thinkingBudget: fastMode ? 1024 : 0 },
   };
   if (expectJson) {
     generationConfig.responseMimeType = 'application/json';
@@ -674,18 +674,24 @@ export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, setting
         ? `\n【自社AI OCRの読み取り補助（必ず画像を正として確認すること）】\n${String(ocrText).trim()}\n`
         : '';
       const prompt = `あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
-アップロードされた画像に実際に写っている問題・計算式・文章・生徒の解答だけをそのまま正確に読み取り、1問ずつ採点してください。
-【厳守ルール】
-1. 画像に書かれていない問題を勝手に作ったり、別プリント（Day 1等）の問題へすり替えたりすることは絶対禁止です。
-2. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
-3. detectedQuestion には画像に実際に書かれていた問題文・式をそのまま記載してください。
+アップロードされた画像に実際に写っている問題・図形・表・グラフ・箱（□・［ ］・（　））への穴埋め・文章題・生徒の手書き解答をすべて視覚的に読み取り、1問ずつ正確に採点してください。
+【対応すべき幅広い問題形式】
+1. 図形・視覚問題：三角形・四角形・円・扇形・立体・展開図・角度・面積・体積・数直線・時計・グラフ・理科の図・社会の地図/表など、図に描かれた数値や形を直接見て検算すること。
+2. 箱・空欄への穴埋め問題（□・［ ］・（　）・ア/イ/ウ・虫食い筆算）：箱の中や横に書かれた数字・文字・記号を読み取り、1つずつ正誤判定すること。
+3. 計算・分数・小数・比・方程式・不等式・単位付き解答・国語（漢字/文法/記述）・英語（穴埋め/並べ替え/訳）・理科・社会。
+【厳守ルール（最重要：プリント画像を隅々までよく見ること）】
+1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認してください。補助OCRテキストは箱の中の薄い鉛筆文字を見落とすことがあるため、画像上の実際の筆跡を見て判断してください。
+2. 特に「問題のすぐ右横・すぐ下にある解答用の箱（枠線・□・［ ］・（　）・解答欄）」の中に書かれた手書きの答えを見落とさず、問題と箱の答えをペアにして採点してください。
+3. 画像に書かれていない問題を勝手に作ったり、別プリント（Day 1等）の問題へすり替えたりすることは絶対禁止です。
+4. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
+5. detectedQuestion には画像に実際に書かれていた問題内容（図形なら図の概要、穴埋めなら□の位置）を分かりやすく記載してください。
 ${ocrHint}
-JSON形式: {"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
+JSON形式: {"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文・図形内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字や単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
       const aiRes = await callGemini(
         apiKey,
         [
-          { text: prompt },
           { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
+          { text: prompt },
         ],
         true,
         true

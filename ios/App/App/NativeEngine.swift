@@ -2007,7 +2007,32 @@ final class AppStore: ObservableObject {
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
                     let observations = req.results as? [VNRecognizedTextObservation] ?? []
-                    let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+                    // 上から下・左から右の読み順で同じ行（問題とその右横の解答箱など）を1行にまとめる
+                    let sorted = observations.sorted { a, b in
+                        if abs(a.boundingBox.midY - b.boundingBox.midY) > 0.025 {
+                            return a.boundingBox.midY > b.boundingBox.midY
+                        }
+                        return a.boundingBox.minX < b.boundingBox.minX
+                    }
+                    var rows: [[VNRecognizedTextObservation]] = []
+                    for obs in sorted {
+                        if let lastRow = rows.last,
+                           let ref = lastRow.first,
+                           abs(obs.boundingBox.midY - ref.boundingBox.midY) <= 0.025
+                        {
+                            rows[rows.count - 1].append(obs)
+                        } else {
+                            rows.append([obs])
+                        }
+                    }
+                    let lines: [String] = rows.compactMap { row in
+                        let joined = row
+                            .sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+                            .compactMap { $0.topCandidates(1).first?.string }
+                            .joined(separator: "  ")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        return joined.isEmpty ? nil : joined
+                    }
                     continuation.resume(returning: lines)
                 }
                 request.recognitionLevel = .accurate
@@ -2025,12 +2050,21 @@ final class AppStore: ObservableObject {
 
     private func evaluateMathLines(_ lines: [String]) -> [GradingResultItem] {
         var out: [GradingResultItem] = []
-        let fullExprPattern = #"([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=\s*(-?\d+(?:\.\d+)?)"#
+        let unitSuffix = #"(?:\s*(?:cm2|cm3|cm²|cm³|m2|m3|m²|m³|mm|cm|km|m|kg|mg|g|mL|dL|L|°|度|円|個|人|本|枚|冊|台|匹|羽|分|秒|時間|日|回|%|％))?"#
+        let fullExprPattern = #"([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=\s*(-?[()0-9.\s+\-*/]+)"# + unitSuffix
+        // 「12 + 34  [46]」「12 × 3  (36)」「12 + 34   答 46」のように = が無く問題の次に箱・スペースで答えが書かれている形式
+        let exprFollowedByBoxPattern = #"^\s*([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*?)(?:\s{2,}|\s+(?:答(?:え)?|こたえ)[:：]?\s*)\(?\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*\)?"# + unitSuffix + #"\s*$"#
         let lhsOnlyPattern = #"^\s*([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=?\s*$"#
-        let numOnlyPattern = #"^\s*=?\s*(-?\d+(?:\.\d+)?)\s*$"#
+        let numOnlyPattern = #"^\s*(?:(?:答(?:え)?|こたえ|A)[:：.]?\s*)?(?:□\s*=\s*|=)?\s*\(?\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*\)?"# + unitSuffix + #"\s*$"#
+        let boxEqPattern = #"^\s*(?:(□)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(□))\s*=\s*(-?\d+(?:\.\d+)?)"# + unitSuffix + #"\s*$"#
+        let cmpPattern = #"^\s*([()0-9.\s+\-*/]+)\s*(<=|>=|<|>)\s*([()0-9.\s+\-*/]+)\s*$"#
+
         guard let fullRegex = try? NSRegularExpression(pattern: fullExprPattern),
+              let followedRegex = try? NSRegularExpression(pattern: exprFollowedByBoxPattern),
               let lhsRegex = try? NSRegularExpression(pattern: lhsOnlyPattern),
-              let numRegex = try? NSRegularExpression(pattern: numOnlyPattern)
+              let numRegex = try? NSRegularExpression(pattern: numOnlyPattern),
+              let boxRegex = try? NSRegularExpression(pattern: boxEqPattern),
+              let cmpRegex = try? NSRegularExpression(pattern: cmpPattern)
         else { return [] }
 
         let normalize: (String) -> String = { raw in
@@ -2051,8 +2085,27 @@ final class AppStore: ObservableObject {
                 .replacingOccurrences(of: "✕", with: "*")
                 .replacingOccurrences(of: "✖", with: "*")
                 .replacingOccurrences(of: "÷", with: "/")
+                .replacingOccurrences(of: "≦", with: "<=")
+                .replacingOccurrences(of: "≧", with: ">=")
+                .replacingOccurrences(of: "☐", with: "□")
+                .replacingOccurrences(of: "▢", with: "□")
+                .replacingOccurrences(of: "▯", with: "□")
+                .replacingOccurrences(of: "口", with: "□")
+            // 箱の中に書かれた数字（[7], |7|, 【7】, □7 など）を数値として取り出す
             s = s.replacingOccurrences(
-                of: #"(?<=\d|\))\s*[xX・]\s*(?=\d|\()"#,
+                of: #"[\[\|【「]\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*[\]\|】」]"#,
+                with: "$1",
+                options: .regularExpression
+            )
+            s = s.replacingOccurrences(
+                of: #"□\s*(-?\d+(?:\.\d+)?)"#,
+                with: "$1",
+                options: .regularExpression
+            )
+            // 空の箱 [ ] / ( ) を □ に統一
+            s = s.replacingOccurrences(of: #"\[\s*\]"#, with: "□", options: .regularExpression)
+            s = s.replacingOccurrences(
+                of: #"(?<=\d|\)|□)\s*[xX・]\s*(?=\d|\(|□)"#,
                 with: " * ",
                 options: .regularExpression
             )
@@ -2064,28 +2117,150 @@ final class AppStore: ObservableObject {
         for (idx, line) in normLines.enumerated() {
             if consumedIndices.contains(idx) { continue }
             let ns = line as NSString
+
+            // 1. 箱（□）の穴埋め式（例：□ + 5 = 12, 3 × □ = 18）
+            if let bm = boxRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                let rhsStr = ns.substring(with: bm.range(at: 7))
+                if let rhsVal = Double(rhsStr) {
+                    var solved: Double?
+                    var prettyQ = line
+                    if bm.range(at: 1).location != NSNotFound {
+                        let op = ns.substring(with: bm.range(at: 2))
+                        let bStr = ns.substring(with: bm.range(at: 3))
+                        if let b = Double(bStr) {
+                            prettyQ = "□ \(prettyMathExpr(op)) \(bStr) = \(rhsStr)"
+                            switch op {
+                            case "+": solved = rhsVal - b
+                            case "-": solved = rhsVal + b
+                            case "*": solved = abs(b) > 1e-12 ? rhsVal / b : nil
+                            case "/": solved = rhsVal * b
+                            default: break
+                            }
+                        }
+                    } else if bm.range(at: 4).location != NSNotFound {
+                        let aStr = ns.substring(with: bm.range(at: 4))
+                        let op = ns.substring(with: bm.range(at: 5))
+                        if let a = Double(aStr) {
+                            prettyQ = "\(aStr) \(prettyMathExpr(op)) □ = \(rhsStr)"
+                            switch op {
+                            case "+": solved = rhsVal - a
+                            case "-": solved = a - rhsVal
+                            case "*": solved = abs(a) > 1e-12 ? rhsVal / a : nil
+                            case "/": solved = abs(rhsVal) > 1e-12 ? a / rhsVal : nil
+                            default: break
+                            }
+                        }
+                    }
+                    if let expected = solved {
+                        let expStr = formatMathNumber(expected)
+                        if idx + 1 < normLines.count,
+                           let nm = numRegex.firstMatch(in: normLines[idx + 1], range: NSRange(location: 0, length: (normLines[idx + 1] as NSString).length))
+                        {
+                            let ansStr = (normLines[idx + 1] as NSString).substring(with: nm.range(at: 1))
+                            if let ans = evalArithmeticExpr(ansStr) {
+                                consumedIndices.insert(idx + 1)
+                                let ok = abs(expected - ans) < 0.001
+                                out.append(GradingResultItem(
+                                    problemId: "ocr-box-\(idx)-\(out.count)",
+                                    detectedQuestion: prettyQ,
+                                    mark: ok ? .circle : .cross,
+                                    studentAnswerRead: "□ = \(ansStr)",
+                                    reason: ok
+                                        ? "「\(prettyQ)」の□は \(expStr) で大正解！◯です！"
+                                        : "「\(prettyQ)」の□に入る正しい数は \(expStr) です（読み取った解答：\(ansStr)）。逆算して確認しよう！",
+                                    isHandwritingIssue: false,
+                                    mistakeTag: ok ? nil : .calculation,
+                                    redPenTip: ok ? "バッチリ正解！" : "□ は \(expStr)"
+                                ))
+                                continue
+                            }
+                        }
+                        out.append(GradingResultItem(
+                            problemId: "ocr-box-\(idx)-\(out.count)",
+                            detectedQuestion: prettyQ,
+                            mark: .triangle,
+                            studentAnswerRead: "（□の中の解答が未記入または未読取）",
+                            reason: "箱の穴埋め問題「\(prettyQ)」を読み取りました。□に入る正しい数は \(expStr) です。",
+                            isHandwritingIssue: false,
+                            mistakeTag: .careless,
+                            redPenTip: "□ は \(expStr) だよ"
+                        ))
+                        continue
+                    }
+                }
+            }
+
+            // 2. 不等式・大小比較（例：3 + 4 < 10, 0.5 > 0.35）
+            if let cm = cmpRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                let lhsStr = ns.substring(with: cm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cmpOp = ns.substring(with: cm.range(at: 2))
+                let rhsStr = ns.substring(with: cm.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let lv = evalArithmeticExpr(lhsStr), let rv = evalArithmeticExpr(rhsStr) {
+                    let ok: Bool = {
+                        switch cmpOp {
+                        case "<": return lv < rv - 1e-9
+                        case ">": return lv > rv + 1e-9
+                        case "<=": return lv <= rv + 1e-9
+                        case ">=": return lv >= rv - 1e-9
+                        default: return false
+                        }
+                    }()
+                    out.append(GradingResultItem(
+                        problemId: "ocr-cmp-\(idx)-\(out.count)",
+                        detectedQuestion: "\(prettyMathExpr(lhsStr)) \(cmpOp) \(prettyMathExpr(rhsStr))",
+                        mark: ok ? .circle : .cross,
+                        studentAnswerRead: cmpOp,
+                        reason: ok
+                            ? "大小関係「\(prettyMathExpr(lhsStr)) \(cmpOp) \(prettyMathExpr(rhsStr))」は正しいです！◯です！"
+                            : "左辺は \(formatMathNumber(lv))、右辺は \(formatMathNumber(rv)) なので不等号の向きを見直そう！",
+                        isHandwritingIssue: false,
+                        mistakeTag: ok ? nil : .calculation,
+                        redPenTip: ok ? "バッチリ正解！" : "不等号の向きを確認しよう"
+                    ))
+                    continue
+                }
+            }
+
+            // 3. 等式・四則演算・分数・単位付き解答（例：2 + 3 × 4 = 14, 1/2 + 1/3 = 5/6, 6 × 4 = 24cm²）
             let matches = fullRegex.matches(in: line, range: NSRange(location: 0, length: ns.length))
             if !matches.isEmpty {
                 for m in matches {
-                    guard m.numberOfRanges == 3 else { continue }
+                    guard m.numberOfRanges >= 3 else { continue }
                     let exprRaw = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let ansStr = ns.substring(with: m.range(at: 2))
-                    guard let expected = evalArithmeticExpr(exprRaw), let ans = Double(ansStr) else { continue }
+                    let ansStr = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let expected = evalArithmeticExpr(exprRaw), let ans = evalArithmeticExpr(ansStr) else { continue }
                     out.append(makeEvaluatedMathResult(id: "ocr-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
+                }
+            } else if let fm = followedRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                // 問題のすぐ右横に箱で答えが書かれている形式（例：12 + 34  [46]）
+                let exprRaw = ns.substring(with: fm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let ansStr = ns.substring(with: fm.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let expected = evalArithmeticExpr(exprRaw), let ans = evalArithmeticExpr(ansStr) {
+                    out.append(makeEvaluatedMathResult(id: "ocr-boxans-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
                 }
             } else if let lm = lhsRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
                 let exprRaw = ns.substring(with: lm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let expected = evalArithmeticExpr(exprRaw) else { continue }
-                if idx + 1 < normLines.count,
-                   let nm = numRegex.firstMatch(in: normLines[idx + 1], range: NSRange(location: 0, length: (normLines[idx + 1] as NSString).length))
-                {
-                    let ansStr = (normLines[idx + 1] as NSString).substring(with: nm.range(at: 1))
-                    if let ans = Double(ansStr) {
-                        consumedIndices.insert(idx + 1)
-                        out.append(makeEvaluatedMathResult(id: "ocr-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
-                        continue
+                // 次の行（または「答え」ラベルを挟んだ2行下）にある箱の答えを探索
+                var matchedNextAns = false
+                for offset in 1...2 where idx + offset < normLines.count {
+                    let cand = normLines[idx + offset]
+                    if let nm = numRegex.firstMatch(in: cand, range: NSRange(location: 0, length: (cand as NSString).length)) {
+                        let ansStr = (cand as NSString).substring(with: nm.range(at: 1))
+                        if let ans = evalArithmeticExpr(ansStr) {
+                            consumedIndices.insert(idx + offset)
+                            out.append(makeEvaluatedMathResult(id: "ocr-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
+                            matchedNextAns = true
+                            break
+                        }
+                    } else if offset == 1 {
+                        let cleanCand = cand.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !["答", "答え", "こたえ", "□", "="].contains(cleanCand) {
+                            break
+                        }
                     }
                 }
+                if matchedNextAns { continue }
                 let expStr = formatMathNumber(expected)
                 out.append(GradingResultItem(
                     problemId: "ocr-\(idx)-\(out.count)",
@@ -2220,11 +2395,11 @@ final class AppStore: ObservableObject {
 
     private func normalizedJPEGForAPI(_ rawData: Data) -> Data {
         guard let img = UIImage(data: rawData) else { return rawData }
-        let maxSide: CGFloat = 1600
+        let maxSide: CGFloat = 2048
         let longest = max(img.size.width, img.size.height)
         let scaleFactor = longest > maxSide ? (maxSide / longest) : 1.0
         let targetSize = CGSize(width: round(img.size.width * scaleFactor), height: round(img.size.height * scaleFactor))
-        if img.imageOrientation == .up && scaleFactor == 1.0, let direct = img.jpegData(compressionQuality: 0.8) {
+        if img.imageOrientation == .up && scaleFactor == 1.0, let direct = img.jpegData(compressionQuality: 0.88) {
             return direct
         }
         let format = UIGraphicsImageRendererFormat()
@@ -2233,7 +2408,7 @@ final class AppStore: ObservableObject {
         let upright = renderer.image { _ in
             img.draw(in: CGRect(origin: .zero, size: targetSize))
         }
-        return upright.jpegData(compressionQuality: 0.8) ?? rawData
+        return upright.jpegData(compressionQuality: 0.88) ?? rawData
     }
 
     private func callGeminiVisionGrade(
@@ -2249,32 +2424,41 @@ final class AppStore: ObservableObject {
 
         let prompt = """
         あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
-        アップロードされた画像に実際に写っている問題・計算式・文章・生徒の解答だけをそのまま正確に読み取り、1問ずつ採点してください。
-        【厳守ルール】
-        1. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
-        2. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
-        3. detectedQuestion には画像に実際に書かれていた問題文・式をそのまま記載してください。
+        アップロードされた画像に実際に写っている問題・図形・表・グラフ・箱（□・［ ］・（　））への穴埋め・文章題・生徒の手書き解答をすべて視覚的に読み取り、1問ずつ正確に採点してください。
+
+        【対応すべき幅広い問題形式】
+        1. 図形・視覚問題：三角形・四角形・円・扇形・立体・展開図・角度・面積・体積・平行線・相似/合同・数直線・時計・座標・グラフ・理科の回路/実験図・社会の地図/表など、図に描かれた数値・記号・斜線部分を直接見て検算すること。
+        2. 箱・空欄への穴埋め問題（□・［ ］・（　）・ア/イ/ウ・虫食い筆算）：箱の中や横に手書きされた数字・文字・記号を読み取り、元の式・図・文章に当てはめて正誤判定すること。空欄が複数ある場合は「問1 (ア)」「問1 □」のように1つずつ採点すること。
+        3. 計算・方程式・分数・小数・比・不等式・単位変換（cm, cm², cm³, °, 円, 分 など）・文章題。
+        4. 国語（漢字の読み書き・語句・文法・記述）・英語（穴埋め・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
+
+        【厳守ルール（最重要：プリント画像を隅々までよく見ること）】
+        1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認してください。補助OCRテキストは箱の中の薄い鉛筆文字を見落とすことがあるため、絶対にOCRだけを信用せず、画像上の実際の筆跡を見て判断してください。
+        2. 特に「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・語句・記号を見落とさず、問題と箱の答えを正確にペアにして採点してください。
+        3. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
+        4. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
+        5. detectedQuestion には画像に実際に書かれていた問題内容（図形問題なら「右の図の三角形の面積」等、穴埋めなら「□ + 5 = 12 の□」等）を分かりやすく記載してください。
         \(ocrHintSection)
-        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形の内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字や単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
 
         let body: [String: Any] = [
             "contents": [[
                 "parts": [
-                    ["text": prompt],
-                    ["inlineData": ["mimeType": "image/jpeg", "data": uprightData.base64EncodedString()]]
+                    ["inlineData": ["mimeType": "image/jpeg", "data": uprightData.base64EncodedString()]],
+                    ["text": prompt]
                 ]
             ]],
             "generationConfig": [
                 "responseMimeType": "application/json",
                 "temperature": 0.2,
-                "thinkingConfig": ["thinkingBudget": 0]
+                "thinkingConfig": ["thinkingBudget": 1024]
             ]
         ]
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 25
+        req.timeoutInterval = 35
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
