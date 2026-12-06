@@ -374,11 +374,39 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - アカウント & Apple Pay プラン管理
+    // MARK: - アカウント & StoreKit 2 プラン管理
 
-    static func hashPassword(_ raw: String) -> String {
+    private static func legacyHashPassword(_ raw: String) -> String {
         let digest = SHA256.hash(data: Data(("marutsuke_salt_" + raw).utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func stretchPassword(_ raw: String, saltHex: String, iterations: Int = 10_000) -> String {
+        var current = Data((saltHex + ":" + raw).utf8)
+        for _ in 0..<iterations {
+            let digest = SHA256.hash(data: current)
+            current = Data(digest)
+        }
+        return current.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func hashPassword(_ raw: String) -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let saltHex = bytes.map { String(format: "%02x", $0) }.joined()
+        let derived = stretchPassword(raw, saltHex: saltHex)
+        return "v2$\(saltHex)$\(derived)"
+    }
+
+    static func verifyPassword(_ raw: String, storedHash: String) -> Bool {
+        if storedHash.hasPrefix("v2$") {
+            let parts = storedHash.split(separator: "$", omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return false }
+            let saltHex = String(parts[1])
+            let expected = String(parts[2])
+            return stretchPassword(raw, saltHex: saltHex) == expected
+        }
+        return legacyHashPassword(raw) == storedHash
     }
 
     func register(username: String, password: String, displayName: String, role: AccountRole) throws {
@@ -407,10 +435,13 @@ final class AppStore: ObservableObject {
 
     func login(username: String, password: String) throws {
         let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hashed = Self.hashPassword(password)
-        guard let found = accounts.first(where: { $0.username == clean && $0.passwordHash == hashed }) else {
+        guard let idx = accounts.firstIndex(where: { $0.username == clean && Self.verifyPassword(password, storedHash: $0.passwordHash) }) else {
             throw NSError(domain: "Auth", code: 3, userInfo: [NSLocalizedDescriptionKey: "IDまたはパスワードが正しくありません"])
         }
+        if !accounts[idx].passwordHash.hasPrefix("v2$") {
+            accounts[idx].passwordHash = Self.hashPassword(password)
+        }
+        let found = accounts[idx]
         save()
         switchToAccount(found)
         showToast("ログインしました！")
@@ -458,41 +489,19 @@ final class AppStore: ObservableObject {
         save()
     }
 
-    func activateApplePayPlan(cycle: BillingCycle) {
+    func activateStoreKitPlan(cycle: BillingCycle, expirationDate: Date? = nil) {
         currentUser.isPro = true
         currentUser.billingCycle = cycle
         currentUser.promoUnlocked = false
-        if cycle == .pass7d {
+        if let exp = expirationDate {
+            currentUser.planExpiresAt = exp
+        } else if cycle == .pass7d {
             currentUser.planExpiresAt = Calendar.current.date(byAdding: .day, value: 7, to: Date())
         } else {
             currentUser.planExpiresAt = nil
         }
         save()
         showToast("\(cycle.title)が有効になりました！")
-    }
-
-    @discardableResult
-    func redeemDeveloperCode(_ raw: String) -> Bool {
-        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !clean.isEmpty, clean.count <= 64 else {
-            showToast("コードが正しくありません")
-            return false
-        }
-        let digest = SHA256.hash(data: Data(clean.utf8)).map { String(format: "%02x", $0) }.joined()
-        let allowedHashes: Set<String> = [
-            "3168d03bf3eec6e1ba6a75ad46c80ec64ef56ca2e1d9afbba779d124ba8c5f30"
-        ]
-        guard allowedHashes.contains(digest) else {
-            showToast("コードが正しくありません")
-            return false
-        }
-        currentUser.isPro = true
-        currentUser.billingCycle = .monthly
-        currentUser.promoUnlocked = true
-        currentUser.planExpiresAt = nil
-        save()
-        showToast("開発者コードを確認しました！月額プランが無料で有効になりました。")
-        return true
     }
 
     func cancelProPlan() {
@@ -613,7 +622,7 @@ final class AppStore: ObservableObject {
     }
 
     private func callGeminiJSON(prompt: String, apiKey: String) async throws -> Data {
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)")!
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
         let body: [String: Any] = [
             "contents": [["parts": [["text": prompt]]]],
             "generationConfig": [
@@ -626,6 +635,7 @@ final class AppStore: ObservableObject {
         req.httpMethod = "POST"
         req.timeoutInterval = 18
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, _) = try await URLSession.shared.data(for: req)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -1559,18 +1569,111 @@ final class AppStore: ObservableObject {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: - 安全な数式パーサー（Objective-C NSExpression 例外を回避）
+
+    private struct ArithmeticParser {
+        let chars: [Character]
+        var index: Int = 0
+
+        init(_ input: String) {
+            self.chars = Array(input)
+        }
+
+        mutating func parse() -> Double? {
+            guard !chars.isEmpty else { return nil }
+            guard let val = parseExpression(), index == chars.count, val.isFinite else {
+                return nil
+            }
+            return val
+        }
+
+        private mutating func parseExpression() -> Double? {
+            guard var lhs = parseTerm() else { return nil }
+            while index < chars.count {
+                let op = chars[index]
+                if op == "+" || op == "-" {
+                    index += 1
+                    guard let rhs = parseTerm() else { return nil }
+                    lhs = (op == "+") ? (lhs + rhs) : (lhs - rhs)
+                } else {
+                    break
+                }
+            }
+            return lhs
+        }
+
+        private mutating func parseTerm() -> Double? {
+            guard var lhs = parseFactor() else { return nil }
+            while index < chars.count {
+                let op = chars[index]
+                if op == "*" || op == "/" {
+                    index += 1
+                    guard let rhs = parseFactor() else { return nil }
+                    if op == "/" {
+                        guard rhs != 0 else { return nil }
+                        lhs /= rhs
+                    } else {
+                        lhs *= rhs
+                    }
+                } else {
+                    break
+                }
+            }
+            return lhs
+        }
+
+        private mutating func parseFactor() -> Double? {
+            guard index < chars.count else { return nil }
+            let ch = chars[index]
+            if ch == "+" {
+                index += 1
+                return parseFactor()
+            }
+            if ch == "-" {
+                index += 1
+                guard let val = parseFactor() else { return nil }
+                return -val
+            }
+            if ch == "(" {
+                index += 1
+                guard let val = parseExpression(), index < chars.count, chars[index] == ")" else {
+                    return nil
+                }
+                index += 1
+                return val
+            }
+            return parseNumber()
+        }
+
+        private mutating func parseNumber() -> Double? {
+            let start = index
+            var hasDigit = false
+            var dotCount = 0
+            while index < chars.count {
+                let c = chars[index]
+                if c >= "0" && c <= "9" {
+                    hasDigit = true
+                    index += 1
+                } else if c == "." {
+                    dotCount += 1
+                    if dotCount > 1 { return nil }
+                    index += 1
+                } else {
+                    break
+                }
+            }
+            guard hasDigit else { return nil }
+            return Double(String(chars[start..<index]))
+        }
+    }
+
     private static func evalSimpleArithmetic(_ expr: String) -> Double? {
         let clean = normalizeMathText(expr).replacingOccurrences(of: " ", with: "")
         guard !clean.isEmpty, clean.range(of: #"^[0-9+\-*/().]+$"#, options: .regularExpression) != nil else {
             return nil
         }
-        // NSExpression で安全な数値四則演算を評価
-        let exp = NSExpression(format: clean)
-        if let num = exp.expressionValue(with: nil, context: nil) as? NSNumber {
-            let v = num.doubleValue
-            return v.isFinite ? v : nil
-        }
-        return nil
+        var parser = ArithmeticParser(clean)
+        return parser.parse()
     }
 
     private static func firstNumber(in text: String) -> Double? {
@@ -1727,16 +1830,34 @@ final class AppStore: ObservableObject {
         save()
     }
 
+    static func compressNoteImage(_ raw: Data, maxDimension: CGFloat = 1200, quality: CGFloat = 0.75) -> Data? {
+        guard let image = UIImage(data: raw) else { return nil }
+        let size = image.size
+        let longest = max(size.width, size.height)
+        let scale = (longest > maxDimension && longest > 0) ? (maxDimension / longest) : 1.0
+        let targetSize = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: targetSize))
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return rendered.jpegData(compressionQuality: quality) ?? raw
+    }
+
     func addSchoolNote(subject: Subject, title: String, memo: String, imageData: Data?) {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "\(subject.rawValue)の授業ノート" : title
         let topics = [cleanTitle, subject.rawValue]
+        let compressedImage = imageData.flatMap { Self.compressNoteImage($0) }
         let note = SchoolNote(
             id: UUID().uuidString,
             createdAt: Date(),
             subject: subject,
             title: cleanTitle,
             memo: memo,
-            imageJPEGData: imageData,
+            imageJPEGData: compressedImage,
             extractedTopics: topics,
             aiSummary: "「\(cleanTitle)」を登録しました。次回の1週間プリント作成時に優先出題します！"
         )
@@ -1761,12 +1882,63 @@ final class AppStore: ObservableObject {
     }
 
     func askTeacher(problem: ProblemItem, redPenTip: String?, question: String) async -> String {
+        let trimmedQ = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
+        if !apiKey.isEmpty, !trimmedQ.isEmpty {
+            let tone = personaText(
+                gentle: "優しく丁寧で励ます口調（「〜ですね」「〜してみましょう」）。",
+                cool: "簡潔で論理的な口調（「要点は〜だ」「〜を確認しよう」）。",
+                passionate: "元気で熱い応援口調（「いい質問だぞ！」「その調子！」）。"
+            )
+            let prompt = """
+            あなたは日本の小中学生向け学習アプリ「丸つけ先生」のAI先生です。
+            口調: \(tone)
+            教科: \(problem.subject.rawValue) / 学年: \(problem.grade.rawValue) / 単元: \(problem.unit)
+            問題: \(problem.question)
+            正解: \(problem.answer)
+            解説: \(problem.explanation)
+            赤ペン指摘: \(redPenTip ?? "なし")
+
+            生徒からの質問: \(trimmedQ)
+
+            答えをただ丸写しさせるのではなく、考え方のヒントや途中手順を分かりやすく200字以内で回答してください。
+            """
+            if let aiReply = try? await callGeminiText(prompt: prompt, apiKey: apiKey), !aiReply.isEmpty {
+                return aiReply
+            }
+        }
+
         let prefix = personaText(
             gentle: "いい質問ですね！一緒に確認しましょう。",
             cool: "要点を整理しよう。",
             passionate: "いい質問だぞ！！よくそこに気づいたな！"
         )
         return "\(prefix)\n「\(problem.unit)」のポイントは『\(problem.hint)』です。\n正解は「\(problem.answer)」になります。\(problem.explanation)"
+    }
+
+    private func callGeminiText(prompt: String, apiKey: String) async throws -> String {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": [
+                "temperature": 0.5,
+                "maxOutputTokens": 512,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? ""
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func personaText(gentle: String, cool: String, passionate: String) -> String {
@@ -1907,7 +2079,7 @@ final class AppStore: ObservableObject {
         jpegData: Data,
         apiKey: String
     ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)")!
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
         let qList = print.problems.enumerated().map { i, p in
             "Q\(i + 1) (id:\(p.id)) 問題:\(p.question) 正解:\(p.answer)"
         }.joined(separator: "\n")
@@ -1943,6 +2115,7 @@ final class AppStore: ObservableObject {
         req.httpMethod = "POST"
         req.timeoutInterval = 10
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, _) = try await URLSession.shared.data(for: req)

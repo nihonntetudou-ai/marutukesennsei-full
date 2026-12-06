@@ -19,8 +19,6 @@ import {
 const TOKEN_KEY = 'marutsuke_auth_token';
 const SERVER_URL_KEY = 'marutsuke_server_url';
 
-let serverOfflineSession = false;
-
 export function getAuthToken(): string {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
@@ -39,7 +37,6 @@ export function getApiServerUrl(): string {
 
 export function setApiServerUrl(url: string) {
   const clean = url.trim().replace(/\/+$/, '');
-  serverOfflineSession = false;
   if (clean) localStorage.setItem(SERVER_URL_KEY, clean);
   else localStorage.removeItem(SERVER_URL_KEY);
 }
@@ -60,21 +57,15 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 }
 
 async function fastFetch(url: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
-  const env = detectAppEnvironment();
-  if (env.isNativeIOS && serverOfflineSession) {
-    throw new Error('OFFLINE_MODE');
-  }
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
-    serverOfflineSession = false;
-    return res;
-  } catch (err) {
-    if (env.isNativeIOS) {
-      serverOfflineSession = true;
+    const guestToken = res.headers.get('x-guest-token');
+    if (guestToken && !getAuthToken()) {
+      setAuthToken(guestToken);
     }
-    throw err;
+    return res;
   } finally {
     clearTimeout(id);
   }
@@ -98,7 +89,7 @@ export async function registerAccount(payload: {
     return data;
   } catch (e: unknown) {
     if ((e as { isHttp?: boolean })?.isHttp) throw e;
-    const local = localFallbackApi.register(payload);
+    const local = await localFallbackApi.register(payload);
     setAuthToken(local.token);
     return local;
   }
@@ -120,27 +111,10 @@ export async function loginAccount(payload: {
     return data;
   } catch (e: unknown) {
     if ((e as { isHttp?: boolean })?.isHttp) throw e;
-    const local = localFallbackApi.login(payload);
+    const local = await localFallbackApi.login(payload);
     setAuthToken(local.token);
     return local;
   }
-}
-
-export async function loginWithOAuth(payload: {
-  provider: 'google' | 'apple';
-  email?: string;
-  displayName?: string;
-  role?: AccountRole;
-}): Promise<{ token: string; user: UserAccount }> {
-  const res = await fastFetch(`${getBaseUrl()}/auth/oauth`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'ソーシャルログインに失敗しました');
-  setAuthToken(data.token);
-  return data;
 }
 
 export async function redeemDeveloperCode(code: string): Promise<{ user: UserAccount; message: string }> {
@@ -148,7 +122,7 @@ export async function redeemDeveloperCode(code: string): Promise<{ user: UserAcc
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ code }),
-  }, 5000);
+  }, 15000);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'コードが正しくありません');
   return data;
@@ -159,17 +133,15 @@ export async function startStripeCheckout(billingCycle: BillingCycle): Promise<{
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ billingCycle }),
-  }, 12000);
+  }, 15000);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '決済セッションを開始できませんでした');
   return data;
 }
 
 export async function subscribePlan(billingCycle: BillingCycle): Promise<{
-  mode: 'stripe' | 'activated';
-  url?: string;
-  user?: UserAccount;
-  message?: string;
+  mode: 'stripe';
+  url: string;
 }> {
   const res = await fastFetch(
     `${getBaseUrl()}/billing/subscribe`,
@@ -178,7 +150,7 @@ export async function subscribePlan(billingCycle: BillingCycle): Promise<{
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ billingCycle }),
     },
-    12000
+    15000
   );
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '契約手続きに失敗しました');
@@ -218,11 +190,14 @@ export async function updateAccountPlan(
   plan: PlanId,
   billingCycle?: BillingCycle
 ): Promise<{ user: UserAccount }> {
+  if (plan !== 'free') {
+    throw new Error('有料プランの契約は決済画面から行ってください');
+  }
   try {
     const res = await fastFetch(`${getBaseUrl()}/account/plan`, {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ plan, billingCycle }),
+      body: JSON.stringify({ plan: 'free', billingCycle }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -231,7 +206,7 @@ export async function updateAccountPlan(
     return res.json();
   } catch (e: unknown) {
     if ((e as { isHttp?: boolean })?.isHttp) throw e;
-    return localFallbackApi.updatePlan(plan, billingCycle);
+    return localFallbackApi.updatePlan('free');
   }
 }
 
@@ -427,7 +402,7 @@ export async function fetchStudyAdvice(): Promise<{ advice: StudyAdvice }> {
         method: 'POST',
         headers: authHeaders(),
       },
-      6000
+      15000
     );
     if (!res.ok) throw new Error('エラー');
     return res.json();
@@ -447,7 +422,7 @@ export async function fetchSimilarProblems(
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ problem }),
       },
-      5000
+      15000
     );
     if (!res.ok) throw new Error('エラー');
     return res.json();
@@ -471,7 +446,7 @@ export async function askTeacherChat(payload: {
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       },
-      6000
+      15000
     );
     if (!res.ok) throw new Error('エラー');
     return res.json();

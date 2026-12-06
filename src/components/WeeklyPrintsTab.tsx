@@ -328,7 +328,14 @@ export const WeeklyPrintsTab: React.FC<WeeklyPrintsTabProps> = ({
               {/* ===== ヘッダー帯 ===== */}
               <div className="school-sheet-header">
                 <div className="subject-badge">
-                  {printItem.problems[0]?.subject === '算数・数学' ? '算数' : '総合'}
+                  {(() => {
+                    const unique = Array.from(new Set(printItem.problems.map((p) => p.subject)));
+                    if (unique.length !== 1) return '総合';
+                    if (unique[0] === '算数・数学') {
+                      return /^中/.test(printItem.grade) ? '数学' : '算数';
+                    }
+                    return unique[0];
+                  })()}
                 </div>
                 <div className="title-area">
                   <h2>

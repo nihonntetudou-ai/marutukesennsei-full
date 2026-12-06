@@ -15,7 +15,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server ./server
 COPY --from=builder /app/dist ./dist
-RUN mkdir -p /app/data && chmod 700 /app/data
+RUN mkdir -p /app/data && chown -R node:node /app/data && chmod 700 /app/data
+USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:3001/api/health || exit 1
 CMD ["node", "server/index.js"]

@@ -114,6 +114,15 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
         case .yearly: return NSDecimalNumber(string: "7800")
         }
     }
+
+    var productID: String {
+        switch self {
+        case .pass7d: return "jp.marutsuke.sensei.pass7d"
+        case .advance: return "jp.marutsuke.sensei.advance.monthly"
+        case .monthly: return "jp.marutsuke.sensei.pro.monthly"
+        case .yearly: return "jp.marutsuke.sensei.pro.yearly"
+        }
+    }
 }
 
 enum AccountRole: String, Codable, CaseIterable, Identifiable {

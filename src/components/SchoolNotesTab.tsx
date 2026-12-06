@@ -31,7 +31,30 @@ export const SchoolNotesTab: React.FC<SchoolNotesTabProps> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') setImageDataUrl(reader.result);
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1600;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          setImageDataUrl(canvas.toDataURL('image/jpeg', 0.82));
+        } else {
+          setImageDataUrl(reader.result as string);
+        }
+      };
+      img.onerror = () => {
+        setImageDataUrl(reader.result as string);
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   };

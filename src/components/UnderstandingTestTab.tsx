@@ -20,6 +20,7 @@ import { HanamaruStamp, RedPenMark } from './RedPenMark';
 interface UnderstandingTestTabProps {
   grade: string;
   difficulty: string;
+  maxQuestions?: number;
   onSyncedResult: (payload: {
     wrongBank: AppState['wrongBank'];
     schoolNotes: AppState['schoolNotes'];
@@ -33,11 +34,12 @@ const SUBJECT_OPTIONS = ['全教科', '算数・数学', '国語', '英語', '�
 export const UnderstandingTestTab: React.FC<UnderstandingTestTabProps> = ({
   grade,
   difficulty,
+  maxQuestions = 5,
   onSyncedResult,
   onNotify,
 }) => {
   const [subject, setSubject] = useState('算数・数学');
-  const [count, setCount] = useState(5);
+  const [count, setCount] = useState(Math.min(5, maxQuestions));
   const [problems, setProblems] = useState<ProblemItem[]>([]);
   const [stepsMap, setStepsMap] = useState<Record<string, string>>({});
   const [answersMap, setAnswersMap] = useState<Record<string, string>>({});
@@ -132,21 +134,28 @@ export const UnderstandingTestTab: React.FC<UnderstandingTestTabProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {[3, 5, 10, 15, 20].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setCount(n)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                  count === n
-                    ? 'bg-stone-900 text-white border-stone-900'
-                    : 'bg-white text-stone-700 border-stone-200'
-                }`}
-              >
-                {n}問
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[3, 5, 10, 15, 20].map((n) => {
+              const locked = n > maxQuestions;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => setCount(n)}
+                  title={locked ? `現在のプラン上限は${maxQuestions}問です` : `${n}問で出題`}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                    locked
+                      ? 'bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed'
+                      : count === n
+                      ? 'bg-stone-900 text-white border-stone-900 cursor-pointer'
+                      : 'bg-white text-stone-700 border-stone-200 cursor-pointer'
+                  }`}
+                >
+                  {n}問{locked ? '🔒' : ''}
+                </button>
+              );
+            })}
           </div>
 
           <button

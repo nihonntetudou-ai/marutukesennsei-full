@@ -87,7 +87,7 @@ async function callGemini(apiKey, parts, expectJson = true, fast = false, vision
   let lastErr = null;
 
   for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     const generationConfig = expectJson
       ? { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 8192 }
       : { temperature: 0.5, maxOutputTokens: 4096 };
@@ -105,7 +105,10 @@ async function callGemini(apiKey, parts, expectJson = true, fast = false, vision
 
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cleanKey,
+      },
       body: JSON.stringify(body),
     });
 

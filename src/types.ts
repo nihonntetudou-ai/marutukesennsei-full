@@ -14,6 +14,7 @@ export interface UserAccount {
   displayName: string;
   role: AccountRole;
   plan: PlanId;
+  isGuest?: boolean;
   billingCycle?: BillingCycle;
   planExpiresAt?: string;
   promoUnlocked?: boolean;

@@ -302,7 +302,7 @@ export function buildLocalWeek(settings: StudySettings): DailyPrint[] {
 
 interface LocalStore {
   currentUser: UserAccount;
-  users: Array<UserAccount & { password?: string }>;
+  users: Array<UserAccount & { passwordHash?: string; password?: string }>;
   workspaces: Record<string, Omit<AppState, 'user'>>;
 }
 
@@ -430,20 +430,45 @@ function localAccuracy(sheets: DailyPrint[]) {
   return { total, accuracy: total > 0 ? Number(((pts / total) * 100).toFixed(1)) : 0 };
 }
 
+async function hashLocalPassword(raw: string, saltHex?: string): Promise<string> {
+  const bytes = new Uint8Array(16);
+  const salt =
+    saltHex ||
+    Array.from(crypto.getRandomValues(bytes))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  const buf = new TextEncoder().encode(`${salt}:${raw}`);
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${salt}:${hex}`;
+}
+
+async function verifyLocalPassword(raw: string, storedHash?: string): Promise<boolean> {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt] = storedHash.split(':');
+  return (await hashLocalPassword(raw, salt)) === storedHash;
+}
+
 export const localFallbackApi = {
-  register(payload: { username: string; password: string; displayName: string; role: AccountRole }) {
+  async register(payload: { username: string; password: string; displayName: string; role: AccountRole }) {
     const store = loadLocalStore();
     const clean = payload.username.trim().toLowerCase();
+    if (payload.password.length < 8) {
+      throw new Error('8文字以上のパスワードを入力してください');
+    }
     if (store.users.some((u) => u.username === clean)) {
       throw new Error('このユーザーIDはすでに登録されています');
     }
-    const newUser: UserAccount & { password?: string } = {
+    const passwordHash = await hashLocalPassword(payload.password);
+    const newUser: UserAccount & { passwordHash?: string } = {
       id: `u-${Date.now()}`,
       username: clean,
       displayName: payload.displayName || clean,
       role: payload.role,
       plan: 'free',
-      password: payload.password,
+      passwordHash,
       createdAt: new Date().toISOString(),
     };
     store.users.push(newUser);
@@ -454,18 +479,27 @@ export const localFallbackApi = {
       wrongBank: [],
       schoolNotes: [],
     };
-    const { password: _, ...cleanUserObj } = newUser;
+    const { passwordHash: _, ...cleanUserObj } = newUser;
     store.currentUser = cleanUserObj;
     saveLocalStore(store);
     return { token: `local-${newUser.id}`, user: cleanUserObj };
   },
 
-  login(payload: { username: string; password: string }) {
+  async login(payload: { username: string; password: string }) {
     const store = loadLocalStore();
     const clean = payload.username.trim().toLowerCase();
-    const found = store.users.find((u) => u.username === clean && u.password === payload.password);
+    const found = store.users.find((u) => u.username === clean);
     if (!found) throw new Error('ユーザーIDまたはパスワードが正しくありません');
-    const { password: _, ...cleanUserObj } = found;
+
+    let matched = await verifyLocalPassword(payload.password, found.passwordHash);
+    if (!matched && found.password && found.password === payload.password) {
+      matched = true;
+      found.passwordHash = await hashLocalPassword(payload.password);
+      delete found.password;
+    }
+    if (!matched) throw new Error('ユーザーIDまたはパスワードが正しくありません');
+
+    const { passwordHash: _, password: __, ...cleanUserObj } = found;
     store.currentUser = cleanUserObj;
     saveLocalStore(store);
     return { token: `local-${found.id}`, user: cleanUserObj };
@@ -489,24 +523,14 @@ export const localFallbackApi = {
     return { user: store.currentUser, settings: ws.settings };
   },
 
-  updatePlan(plan: PlanId, billingCycle?: BillingCycle) {
-    const env = detectAppEnvironment();
-    if (plan === 'app_pro' && !env.isApp) {
-      throw new Error('アプリ版プランの契約（Apple Pay）はiPhone/iPadアプリ内でのみ行えます');
+  updatePlan(plan: PlanId, _billingCycle?: BillingCycle) {
+    if (plan !== 'free') {
+      throw new Error('有料プランの契約はオンラインでStripe決済から行ってください');
     }
     const store = loadLocalStore();
-    store.currentUser.plan = plan;
-    if (plan === 'app_pro') {
-      store.currentUser.billingCycle = billingCycle || 'monthly';
-      if (store.currentUser.billingCycle === 'pass_7d') {
-        store.currentUser.planExpiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
-      } else {
-        delete store.currentUser.planExpiresAt;
-      }
-    } else {
-      delete store.currentUser.billingCycle;
-      delete store.currentUser.planExpiresAt;
-    }
+    store.currentUser.plan = 'free';
+    delete store.currentUser.billingCycle;
+    delete store.currentUser.planExpiresAt;
     saveLocalStore(store);
     return { user: store.currentUser };
   },

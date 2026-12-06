@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Send, MessageCircle, Sparkles } from 'lucide-react';
 import { ProblemItem, TeacherPersona } from '../types';
 import { askTeacherChat } from '../api';
@@ -34,6 +34,11 @@ export const TeacherChatModal: React.FC<TeacherChatModalProps> = ({
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
 
   const quickQuestions = [
     'なぜこの答えになるの？',
@@ -120,6 +125,7 @@ export const TeacherChatModal: React.FC<TeacherChatModalProps> = ({
           {loading && (
             <div className="text-xs text-stone-400 px-2">先生が回答を書いています...</div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
         {/* クイック質問＆入力欄 */}
@@ -145,6 +151,7 @@ export const TeacherChatModal: React.FC<TeacherChatModalProps> = ({
           >
             <input
               type="text"
+              maxLength={500}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="先生に質問を入力..."

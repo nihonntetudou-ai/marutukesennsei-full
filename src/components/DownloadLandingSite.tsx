@@ -66,10 +66,6 @@ const FAQS = [
     q: 'クレジットカード決済や学習データのセキュリティは安全ですか？',
     a: 'Web決済は国際基準 PCI-DSS 準拠の Stripe 公式暗号化決済を採用しており、カード番号は当サーバーを一切通過・保存しません。また、学習データやAPIキーは AES-256-GCM で暗号化保護されています。',
   },
-  {
-    q: '開発者コードを持っている場合はどこから入力しますか？',
-    a: 'アプリ内の「アカウント・プラン」画面にある「開発者コード」欄に入力して適用ボタンを押すと、その場で月額プランが無料で有効になります。',
-  },
 ];
 
 export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpenWebApp }) => {
@@ -260,7 +256,7 @@ export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpen
 
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-4 text-xs text-stone-500">
                 <span>{subButtonLabel}</span>
-                <span>・Apple / Google ログイン対応</span>
+                <span>・登録不要ですぐ開始OK</span>
                 {installReady && os !== 'ios' && (
                   <span className="text-emerald-700 font-bold">● ワンタップ即時インストール可能</span>
                 )}
@@ -649,10 +645,10 @@ export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpen
             <div className="text-center space-y-3 max-w-2xl mx-auto">
               <span className="text-xs font-extrabold text-[#E63946] tracking-wider">PLANS & SECURITY</span>
               <h2 className="text-2xl sm:text-4xl font-extrabold text-stone-900 font-maru">
-                選べる3つのプラン（Apple / Google ログイン対応）
+                選べる3つのプラン
               </h2>
               <p className="text-sm text-stone-600">
-                まずは無料プランからスタート。Apple・Googleアカウント等でログインして、アドバンスやプレミアムをすぐ契約できます。
+                まずは無料プランからスタート。アカウントを作成してログインすれば、アドバンスやプレミアムをすぐ契約できます。
               </p>
             </div>
 
@@ -733,7 +729,6 @@ export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpen
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#E63946]" />丸つけ採点：<strong>回数無制限＋AI解読</strong></li>
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#E63946]" />理解度テスト：<strong>最大20問＋途中式診断</strong></li>
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#E63946]" />先生チャット・類題・全機能フル解放</li>
-                    <li className="flex items-center gap-2"><Ticket className="w-4 h-4 text-amber-600" />開発者コードで月額無料解放に対応</li>
                   </ul>
                 </div>
                 <button
@@ -765,8 +760,8 @@ export const DownloadLandingSite: React.FC<DownloadLandingSiteProps> = ({ onOpen
               <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4 flex items-start gap-3">
                 <Smartphone className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                 <div className="text-xs space-y-1">
-                  <div className="font-bold text-stone-900">Apple / Google ログイン対応</div>
-                  <p className="text-stone-600">パスワード管理不要で、スマホからもPCからも安全に同期できます。</p>
+                  <div className="font-bold text-stone-900">マルチデバイス同期</div>
+                  <p className="text-stone-600">アカウントを作成すれば、スマホからもPCからも学習履歴を安全に引き継げます。</p>
                 </div>
               </div>
             </div>

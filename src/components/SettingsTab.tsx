@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Save, Bell, KeyRound, GraduationCap, CheckCircle2, FileText, UserCheck } from 'lucide-react';
 import { Difficulty, GradeLevel, PaperSize, StudySettings, Subject, TeacherPersona } from '../types';
 import { PREFECTURE_EXAMS } from '../prefectureExams';
@@ -36,6 +36,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [form, setForm] = useState<StudySettings>(settings);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState(false);
+
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
 
   const toggleSubject = (subj: Subject) => {
     setForm((prev) => {

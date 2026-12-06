@@ -15,3 +15,14 @@ services:
         generateValue: true
       - key: ALLOWED_ORIGINS
         value: ""
+      # 外部DB永続化（無料プランでの再起動対策: Supabase / Turso / PostgreSQL のいずれかを設定）
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false

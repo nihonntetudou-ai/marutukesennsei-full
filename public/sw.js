@@ -1,4 +1,4 @@
-const CACHE_NAME = 'marutsuke-sensei-v14';
+const CACHE_NAME = 'marutsuke-sensei-v15';
 const STATIC_ASSETS = ['/?mode=app', '/manifest.json', '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {

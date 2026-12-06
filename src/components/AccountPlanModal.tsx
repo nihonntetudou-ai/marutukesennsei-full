@@ -15,14 +15,13 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { AccountRole, BillingCycle, UserAccount } from '../types';
-import { ADVANCE_PLAN, detectAppEnvironment, EffectiveAccess, PLANS } from '../plans';
+import { ADVANCE_PLAN, EffectiveAccess, PLANS } from '../plans';
 import {
   FamilySummaryData,
   fetchFamilySummary,
   generateFamilyCode,
   linkWithFamilyCode,
   loginAccount,
-  loginWithOAuth,
   logoutAccount,
   redeemDeveloperCode,
   registerAccount,
@@ -32,7 +31,6 @@ import {
   updateAccountPlan,
   updateAccountProfile,
 } from '../api';
-import { ApplePaySheet } from './ApplePaySheet';
 
 interface AccountPlanModalProps {
   user?: UserAccount;
@@ -71,33 +69,6 @@ const CYCLE_SUMMARY: Record<BillingCycle, { name: string; price: string; desc: s
   },
 };
 
-const GoogleLogoSvg: React.FC = () => (
-  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fill="#4285F4"
-      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v2.98h3.86c2.26-2.09 3.56-5.17 3.56-8.8z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-2.98c-1.08.72-2.45 1.16-4.07 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.28 14.31c-.24-.72-.38-1.49-.38-2.31s.14-1.59.38-2.31V6.6H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.4l3.99-3.09z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.6l3.99 3.09c.95-2.85 3.6-4.94 6.72-4.94z"
-    />
-  </svg>
-);
-
-const AppleLogoSvg: React.FC = () => (
-  <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-  </svg>
-);
-
 export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   user,
   access,
@@ -116,11 +87,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   const [loginRequiredPrompt, setLoginRequiredPrompt] = useState<string>('');
   const [pendingCycle, setPendingCycle] = useState<BillingCycle | null>(null);
   const [confirmCycle, setConfirmCycle] = useState<BillingCycle | null>(null);
-  const [oauthDialog, setOauthDialog] = useState<'apple' | 'google' | null>(null);
-  const [oauthEmail, setOauthEmail] = useState('');
-  const [oauthName, setOauthName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showApplePay, setShowApplePay] = useState(false);
   const [promoCode, setPromoCode] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
   const [selectedPremiumCycle, setSelectedPremiumCycle] = useState<'pass_7d' | 'monthly' | 'yearly'>('monthly');
@@ -136,8 +103,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     });
   }, [user?.id]);
 
-  const env = detectAppEnvironment();
-  const isGuest = !user || user.id === 'guest';
+  const isGuest = !user || user.id === 'guest' || Boolean(user.isGuest);
 
   // ログイン成功後の共通処理（契約途中だった場合は自動でプラン確認画面を開く）
   const afterLoginSuccess = async (msg: string) => {
@@ -148,11 +114,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
       const next = pendingCycle;
       setPendingCycle(null);
       setSection('plan');
-      if (env.isApp) {
-        setShowApplePay(true);
-      } else {
-        setConfirmCycle(next);
-      }
+      setConfirmCycle(next);
       onNotify(`${msg} 続けてプラン契約へ進めます！`);
     } else {
       onNotify(msg);
@@ -163,7 +125,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     if (isGuest) {
       setPendingCycle(cycleOrNull);
       setLoginRequiredPrompt(
-        `${actionLabel}にはログインが必要です。Apple・Google またはユーザーIDでログインしてください。`
+        `${actionLabel}にはログインが必要です。ユーザーID・パスワードでログインしてください。`
       );
       setSection('account');
       onNotify('契約するにはログインしてください');
@@ -177,11 +139,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     if (!requireLoginThen(cycle, `「${CYCLE_SUMMARY[cycle].name}」の契約`)) {
       return;
     }
-    if (env.isApp) {
-      setShowApplePay(true);
-    } else {
-      setConfirmCycle(cycle);
-    }
+    setConfirmCycle(cycle);
   };
 
   const handleConfirmSubscription = async () => {
@@ -190,57 +148,14 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     setBusy(true);
     try {
       const res = await subscribePlan(confirmCycle);
-      if (res.mode === 'stripe' && res.url) {
+      if (res.url) {
         window.location.href = res.url;
         return;
       }
       await onReloadState();
       setConfirmCycle(null);
-      onNotify(res.message || 'プランの契約が完了しました！');
     } catch (err) {
       setPlanError(err instanceof Error ? err.message : '契約手続きに失敗しました');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openOAuthSheet = (provider: 'apple' | 'google') => {
-    setError('');
-    const savedEmail = localStorage.getItem(`marutsuke_oauth_email_${provider}`) || '';
-    const savedName = localStorage.getItem(`marutsuke_oauth_name_${provider}`) || '';
-    setOauthEmail(savedEmail);
-    setOauthName(savedName);
-    setOauthDialog(provider);
-  };
-
-  const handleOAuthConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!oauthDialog) return;
-    const cleanMail = oauthEmail.trim().toLowerCase();
-    if (!cleanMail || !cleanMail.includes('@')) {
-      setError('メールアドレス（Apple ID / Gmailなど）を正しく入力してください');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const provider = oauthDialog;
-      localStorage.setItem(`marutsuke_oauth_email_${provider}`, cleanMail);
-      if (oauthName.trim()) {
-        localStorage.setItem(`marutsuke_oauth_name_${provider}`, oauthName.trim());
-      }
-      await loginWithOAuth({
-        provider,
-        email: cleanMail,
-        displayName: oauthName.trim() || cleanMail.split('@')[0],
-        role,
-      });
-      setOauthDialog(null);
-      await afterLoginSuccess(
-        provider === 'apple' ? 'Appleアカウントでログインしました！' : 'Googleアカウントでログインしました！'
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'ログインに失敗しました');
     } finally {
       setBusy(false);
     }
@@ -284,12 +199,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleApplePayContract = async (cycle: BillingCycle) => {
-    await updateAccountPlan('app_pro', cycle);
-    await onReloadState();
-    onNotify(`${CYCLE_SUMMARY[cycle].name} を契約しました！`);
   };
 
   const handleRedeemCode = async (e: React.FormEvent) => {
@@ -369,7 +278,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
             }`}
           >
             <User className="w-4 h-4" />
-            {isGuest ? 'ログイン / 新規作成（Apple・Google対応）' : `アカウント設定（${user?.displayName}）`}
+            {isGuest ? 'ログイン / 新規作成' : `アカウント設定（${user?.displayName}）`}
           </button>
         </div>
 
@@ -382,7 +291,7 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
                   <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
                     <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                     <span>
-                      プランを契約するにはログインが必要です（ボタンを押すとApple・Google等のログイン画面が開きます）。
+                      プランを契約するにはログインが必要です（下のボタンからログイン画面へ進めます）。
                     </span>
                   </div>
                   <button
@@ -605,40 +514,14 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
               )}
 
               <div className="grid md:grid-cols-2 gap-6">
-                {/* Apple / Google & ID ログインカード */}
+                {/* ID・パスワード ログインカード */}
                 <form
                   onSubmit={handleAuthSubmit}
                   className="rounded-2xl border border-stone-200 p-5 space-y-4 bg-white shadow-2xs"
                 >
-                  <div className="space-y-2.5 pb-3 border-b border-stone-200">
-                    <div className="text-xs font-extrabold text-stone-800">
-                      Apple / Google でかんたんログイン
-                    </div>
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openOAuthSheet('apple')}
-                        className="w-full py-3 px-4 rounded-xl bg-black text-white text-xs font-bold hover:bg-stone-900 cursor-pointer flex items-center justify-center gap-2 shadow-xs"
-                      >
-                        <AppleLogoSvg />
-                        <span>Appleでサインイン</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openOAuthSheet('google')}
-                        className="w-full py-3 px-4 rounded-xl bg-white border border-stone-300 text-stone-800 text-xs font-bold hover:bg-stone-50 cursor-pointer flex items-center justify-center gap-2 shadow-2xs"
-                      >
-                        <GoogleLogoSvg />
-                        <span>Googleでログイン</span>
-                      </button>
-                    </div>
-                  </div>
-
                   <div className="space-y-3">
-                    <div className="text-[11px] font-bold text-stone-500 text-center">
-                      または ユーザーID・パスワードでログイン
+                    <div className="text-xs font-extrabold text-stone-800">
+                      ユーザーID・パスワードでログイン
                     </div>
                     <div className="flex gap-2 bg-stone-100 p-1 rounded-xl text-xs font-bold">
                       <button
@@ -696,12 +579,12 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
 
                     <div>
                       <label className="block text-xs font-bold text-stone-700 mb-1">
-                        パスワード（4文字以上）
+                        パスワード（8文字以上）
                       </label>
                       <input
                         type="password"
                         required
-                        minLength={4}
+                        minLength={8}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
@@ -906,90 +789,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
         </div>
       </div>
 
-      {/* ========== Apple / Google アカウント確認ダイアログ ========== */}
-      {oauthDialog && (
-        <div className="fixed inset-0 z-[80] bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleOAuthConfirm}
-            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-stone-200 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-extrabold text-base text-stone-900">
-                {oauthDialog === 'apple' ? (
-                  <span className="w-7 h-7 rounded-lg bg-black text-white flex items-center justify-center">
-                    <AppleLogoSvg />
-                  </span>
-                ) : (
-                  <span className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center">
-                    <GoogleLogoSvg />
-                  </span>
-                )}
-                <span>{oauthDialog === 'apple' ? 'Appleでサインイン' : 'Googleでログイン'}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOauthDialog(null)}
-                className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-stone-600 leading-relaxed">
-              {oauthDialog === 'apple'
-                ? 'Apple IDのメールアドレスを入力すると、専用アカウントでサインインして契約情報を安全に保存します。'
-                : 'Googleアカウント（Gmail等）を入力すると、専用アカウントでログインして契約情報を安全に保存します。'}
-            </p>
-
-            {error && (
-              <div className="text-xs text-[#E63946] bg-rose-50 border border-rose-200 rounded-lg p-2.5">
-                {error}
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">
-                {oauthDialog === 'apple' ? 'Apple ID（メールアドレス）' : 'Google メールアドレス'}
-              </label>
-              <input
-                type="email"
-                required
-                value={oauthEmail}
-                onChange={(e) => setOauthEmail(e.target.value)}
-                placeholder={oauthDialog === 'apple' ? 'example@icloud.com' : 'example@gmail.com'}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">
-                表示名（任意・プリント印字名）
-              </label>
-              <input
-                type="text"
-                value={oauthName}
-                onChange={(e) => setOauthName(e.target.value)}
-                placeholder="例：たろう"
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={busy}
-              className={`w-full py-3 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-2 ${
-                oauthDialog === 'apple'
-                  ? 'bg-black text-white hover:bg-stone-900'
-                  : 'bg-blue-600 text-white hover:bg-blue-700'
-              }`}
-            >
-              {oauthDialog === 'apple' ? <AppleLogoSvg /> : <GoogleLogoSvg />}
-              <span>{busy ? '認証中...' : 'このアカウントで続行'}</span>
-            </button>
-          </form>
-        </div>
-      )}
-
       {/* ========== ログイン後の契約確認ダイアログ ========== */}
       {confirmCycle && !isGuest && (
         <div className="fixed inset-0 z-[80] bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1044,13 +843,6 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
         </div>
       )}
 
-      {showApplePay && !isGuest && (
-        <ApplePaySheet
-          planName={PLANS.app_pro.name}
-          onConfirm={handleApplePayContract}
-          onClose={() => setShowApplePay(false)}
-        />
-      )}
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import AuthenticationServices
-import PassKit
 import PhotosUI
+import StoreKit
 import SwiftUI
 import UIKit
 
@@ -50,7 +50,7 @@ struct AdviceAndNotesTabView: View {
                 guard let item else { return }
                 Task {
                     if let d = try? await item.loadTransferable(type: Data.self) {
-                        noteImageData = d
+                        noteImageData = AppStore.compressNoteImage(d) ?? d
                     }
                 }
             }
@@ -746,7 +746,7 @@ struct AccountAuthSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Apple / Google でワンタップログイン") {
+                Section("Appleでサインイン") {
                     SignInWithAppleButton(.signIn) { request in
                         request.requestedScopes = [.fullName, .email]
                     } onCompletion: { result in
@@ -763,44 +763,20 @@ struct AccountAuthSheet: View {
                                     role: role
                                 )
                                 dismiss()
+                            } else {
+                                errorText = "Apple IDの認証情報を取得できませんでした。"
                             }
-                        case .failure:
-                            // シミュレータでApple ID未ログイン時でも確認できるようローカル連携
-                            store.loginWithOAuth(
-                                provider: "apple",
-                                providerUserId: "apple_device_user",
-                                displayName: displayName.isEmpty ? "Appleユーザー" : displayName,
-                                role: role
-                            )
-                            dismiss()
+                        case .failure(let err):
+                            let nsErr = err as NSError
+                            if nsErr.domain == ASAuthorizationError.errorDomain,
+                               nsErr.code == ASAuthorizationError.canceled.rawValue {
+                                return
+                            }
+                            errorText = "Appleでのサインインに失敗しました: \(err.localizedDescription)"
                         }
                     }
                     .signInWithAppleButtonStyle(.black)
                     .frame(height: 44)
-
-                    Button {
-                        store.loginWithOAuth(
-                            provider: "google",
-                            providerUserId: "google_user",
-                            displayName: displayName.isEmpty ? "Googleユーザー" : displayName,
-                            role: role
-                        )
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("G")
-                                .font(.headline.weight(.black))
-                                .foregroundStyle(.blue)
-                            Text("Googleアカウントでログイン")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(.black)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.35), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
                 }
 
                 Picker("モード", selection: $isRegister) {
@@ -863,14 +839,14 @@ struct AccountAuthSheet: View {
     }
 }
 
-// MARK: - Apple Pay プラン選択シート（7日短期パス / アドバンス / 月額 / 年額 + 開発者コード）
+// MARK: - StoreKit 2 プラン選択シート（7日短期パス / アドバンス / 月額 / 年額 + 公式オファーコード）
 struct ApplePayPlanSheet: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedCycle: BillingCycle = .advance
-    @State private var coordinator = ApplePayCoordinator()
-    @State private var promoCodeInput: String = ""
+    @StateObject private var storeKit = StoreKitPurchaseManager()
+    @State private var showOfferCodeSheet: Bool = false
     @State private var showLoginSheet: Bool = false
 
     var body: some View {
@@ -899,6 +875,7 @@ struct ApplePayPlanSheet: View {
 
                     ForEach(BillingCycle.allCases) { cycle in
                         let selected = selectedCycle == cycle
+                        let storeProduct = storeKit.product(for: cycle)
                         Button {
                             selectedCycle = cycle
                         } label: {
@@ -923,7 +900,7 @@ struct ApplePayPlanSheet: View {
                                                 .foregroundStyle(.white)
                                         }
                                     }
-                                    Text(cycle.priceLabel)
+                                    Text(storeProduct?.displayPrice ?? cycle.priceLabel)
                                         .font(.subheadline.bold())
                                         .foregroundStyle(Color.redPen)
                                 }
@@ -942,18 +919,24 @@ struct ApplePayPlanSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    if let status = storeKit.statusMessage {
+                        Text(status)
+                            .font(.caption.bold())
+                            .foregroundStyle(Color.redPen)
+                    }
+
                     if store.currentUser.id == "guest" {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("プランを契約するにはログインしてください", systemImage: "lock.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(Color.redPen)
-                            Text("Apple・Google・IDでログインするとそのまま契約できます。")
+                            Text("Apple ID または ユーザーIDでログインするとそのままApp内課金で購入できます。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Button {
                                 showLoginSheet = true
                             } label: {
-                                Label("ログイン / 新規作成（Apple・Google対応）", systemImage: "person.crop.circle.badge.checkmark")
+                                Label("ログイン / 新規作成（Apple ID対応）", systemImage: "person.crop.circle.badge.checkmark")
                                     .font(.subheadline.bold())
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
@@ -964,42 +947,64 @@ struct ApplePayPlanSheet: View {
                         .padding(14)
                         .officialGlassCard(cornerRadius: 16)
                     } else {
-                        PayWithApplePayButton(selectedCycle == .pass7d ? .buy : .subscribe) {
-                            coordinator.startPayment(cycle: selectedCycle) {
-                                store.activateApplePayPlan(cycle: selectedCycle)
-                                dismiss()
-                            }
-                        }
-                        .frame(height: 50)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("開発者コード（月額プラン無料）", systemImage: "ticket.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.orange)
-                        HStack(spacing: 8) {
-                            TextField("コードを入力", text: $promoCodeInput)
-                                .textFieldStyle(.roundedBorder)
-                                .textInputAutocapitalization(.characters)
-                            Button("適用") {
-                                if store.currentUser.id == "guest" {
-                                    store.showToast("先にログインしてください")
-                                    showLoginSheet = true
-                                } else if store.redeemDeveloperCode(promoCodeInput) {
-                                    promoCodeInput = ""
+                        Button {
+                            Task {
+                                if let exp = await storeKit.purchase(cycle: selectedCycle) {
+                                    store.activateStoreKitPlan(cycle: selectedCycle, expirationDate: exp)
                                     dismiss()
                                 }
                             }
-                            .font(.caption.bold())
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.black, in: Capsule())
+                        } label: {
+                            HStack(spacing: 8) {
+                                if storeKit.isPurchasing {
+                                    ProgressView()
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "apple.logo")
+                                }
+                                Text(storeKit.isPurchasing ? "購入処理中..." : "\(selectedCycle.title)を購入する")
+                                    .font(.subheadline.bold())
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .foregroundStyle(.white)
                         }
+                        .disabled(storeKit.isPurchasing)
                     }
-                    .padding(12)
-                    .officialGlassCard(cornerRadius: 14)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            Task {
+                                if let restored = await storeKit.restorePurchases() {
+                                    store.activateStoreKitPlan(cycle: restored.cycle, expirationDate: restored.expirationDate)
+                                    dismiss()
+                                }
+                            }
+                        } label: {
+                            Label("購入を復元", systemImage: "arrow.clockwise")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(storeKit.isPurchasing)
+
+                        Button {
+                            if store.currentUser.id == "guest" {
+                                store.showToast("先にログインしてください")
+                                showLoginSheet = true
+                            } else {
+                                showOfferCodeSheet = true
+                            }
+                        } label: {
+                            Label("オファーコード入力", systemImage: "ticket.fill")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.bordered)
+                    }
 
                     if store.currentUser.hasActivePro {
                         Button("無料プランに戻す", role: .destructive) {
@@ -1017,6 +1022,19 @@ struct ApplePayPlanSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
+                }
+            }
+            .task {
+                await storeKit.loadProducts()
+            }
+            .offerCodeRedemption(isPresented: $showOfferCodeSheet) { result in
+                if case .success = result {
+                    Task {
+                        if let restored = await storeKit.restorePurchases() {
+                            store.activateStoreKitPlan(cycle: restored.cycle, expirationDate: restored.expirationDate)
+                            dismiss()
+                        }
+                    }
                 }
             }
             .sheet(isPresented: $showLoginSheet) {
@@ -1048,55 +1066,108 @@ struct ApplePayPlanSheet: View {
 }
 
 @MainActor
-final class ApplePayCoordinator: NSObject, PKPaymentAuthorizationControllerDelegate {
-    private var onAuthorized: (() -> Void)?
-    private var didAuthorize = false
+final class StoreKitPurchaseManager: ObservableObject {
+    @Published var productsByID: [String: Product] = [:]
+    @Published var isPurchasing: Bool = false
+    @Published var statusMessage: String?
 
-    func startPayment(cycle: BillingCycle, onSuccess: @escaping () -> Void) {
-        self.onAuthorized = onSuccess
-        self.didAuthorize = false
+    private var updatesTask: Task<Void, Never>?
 
-        if PKPaymentAuthorizationController.canMakePayments() {
-            let req = PKPaymentRequest()
-            req.merchantIdentifier = "merchant.jp.marutsuke.sensei"
-            req.countryCode = "JP"
-            req.currencyCode = "JPY"
-            req.supportedNetworks = [.visa, .masterCard, .JCB, .amex, .quicPay]
-            req.merchantCapabilities = .threeDSecure
-            req.paymentSummaryItems = [
-                PKPaymentSummaryItem(label: "丸つけ先生 \(cycle.title)", amount: cycle.decimalAmount)
-            ]
-            let controller = PKPaymentAuthorizationController(paymentRequest: req)
-            controller.delegate = self
-            controller.present { presented in
-                if !presented {
-                    Task { @MainActor in onSuccess() }
-                }
-            }
-        } else {
-            // シミュレータ等でウォレット未設定時もテスト確認できるよう即時有効化
-            onSuccess()
-        }
-    }
-
-    nonisolated func paymentAuthorizationController(
-        _ controller: PKPaymentAuthorizationController,
-        didAuthorizePayment payment: PKPayment,
-        handler completion: @escaping (PKPaymentAuthorizationResult) -> Void
-    ) {
-        Task { @MainActor in
-            self.didAuthorize = true
-        }
-        completion(PKPaymentAuthorizationResult(status: .success, errors: nil))
-    }
-
-    nonisolated func paymentAuthorizationControllerDidFinish(_ controller: PKPaymentAuthorizationController) {
-        controller.dismiss {
-            Task { @MainActor in
-                if self.didAuthorize {
-                    self.onAuthorized?()
+    init() {
+        updatesTask = Task.detached { [weak self] in
+            for await result in StoreKit.Transaction.updates {
+                if case .verified(let transaction) = result {
+                    await transaction.finish()
+                    await MainActor.run {
+                        self?.statusMessage = nil
+                    }
                 }
             }
         }
+    }
+
+    deinit {
+        updatesTask?.cancel()
+    }
+
+    func product(for cycle: BillingCycle) -> Product? {
+        productsByID[cycle.productID]
+    }
+
+    func loadProducts() async {
+        let ids = BillingCycle.allCases.map(\.productID)
+        do {
+            let loaded = try await Product.products(for: ids)
+            var map: [String: Product] = [:]
+            for p in loaded { map[p.id] = p }
+            self.productsByID = map
+        } catch {
+            self.statusMessage = "App Storeからプラン情報を取得できませんでした。"
+        }
+    }
+
+    func purchase(cycle: BillingCycle) async -> Date? {
+        statusMessage = nil
+        if productsByID[cycle.productID] == nil {
+            await loadProducts()
+        }
+        guard let product = productsByID[cycle.productID] else {
+            statusMessage = "現在このプランを購入できません（App Store商品未登録・接続エラー）。"
+            return nil
+        }
+
+        isPurchasing = true
+        defer { isPurchasing = false }
+
+        do {
+            let result = try await product.purchase()
+            switch result {
+            case .success(let verification):
+                switch verification {
+                case .verified(let transaction):
+                    await transaction.finish()
+                    return transaction.expirationDate
+                case .unverified(_, let err):
+                    statusMessage = "購入の検証に失敗しました: \(err.localizedDescription)"
+                    return nil
+                }
+            case .userCancelled:
+                return nil
+            case .pending:
+                statusMessage = "承認待ちです。保護者の方の承認後に反映されます。"
+                return nil
+            @unknown default:
+                return nil
+            }
+        } catch {
+            statusMessage = "購入処理でエラーが発生しました: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func restorePurchases() async -> (cycle: BillingCycle, expirationDate: Date?)? {
+        statusMessage = nil
+        isPurchasing = true
+        defer { isPurchasing = false }
+
+        do {
+            try await StoreKit.AppStore.sync()
+        } catch {
+            statusMessage = "購入履歴の同期に失敗しました: \(error.localizedDescription)"
+            return nil
+        }
+
+        for await result in StoreKit.Transaction.currentEntitlements {
+            if case .verified(let transaction) = result,
+               transaction.revocationDate == nil,
+               let cycle = BillingCycle.allCases.first(where: { $0.productID == transaction.productID }) {
+                if let exp = transaction.expirationDate, exp < Date() {
+                    continue
+                }
+                return (cycle, transaction.expirationDate)
+            }
+        }
+        statusMessage = "有効な購入履歴が見つかりませんでした。"
+        return nil
     }
 }

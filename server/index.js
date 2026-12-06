@@ -18,6 +18,11 @@ import {
 } from './geminiService.js';
 import { generateProblemsFromTemplates } from './problemGenerator.js';
 import { generateQrSvg } from './qr.js';
+import {
+  getPersistenceDriverName,
+  restoreStoreFromExternalIfNeeded,
+  scheduleExternalStoreSync,
+} from './storePersistence.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -103,6 +108,7 @@ function sanitizeUser(u) {
     displayName: u.displayName,
     role: u.role,
     plan: u.plan,
+    isGuest: Boolean(u.isGuest || u.id === 'guest'),
     billingCycle: u.billingCycle,
     planExpiresAt: u.planExpiresAt,
     promoUnlocked: Boolean(u.promoUnlocked),
@@ -207,12 +213,18 @@ function saveStore(store) {
     tag: tag.toString('base64'),
     data: encrypted.toString('base64'),
   };
-  fs.writeFileSync(ENC_DB_PATH, JSON.stringify(payload), { encoding: 'utf-8', mode: 0o600 });
+  const payloadStr = JSON.stringify(payload);
+  fs.writeFileSync(ENC_DB_PATH, payloadStr, { encoding: 'utf-8', mode: 0o600 });
+  scheduleExternalStoreSync(payloadStr);
 }
 
-function resolveUser(req, store) {
+function isGuestUser(user) {
+  return !user || user.id === 'guest' || Boolean(user.isGuest);
+}
+
+function resolveUser(req, store, res = null) {
   const token = req.headers['x-auth-token'];
-  let userId = 'guest';
+  let userId = null;
   if (token && store.sessions[token]) {
     const sess = store.sessions[token];
     if (typeof sess === 'string') {
@@ -223,10 +235,28 @@ function resolveUser(req, store) {
       delete store.sessions[token];
     }
   }
-  let user = store.users.find((u) => u.id === userId);
+  let user = userId ? store.users.find((u) => u.id === userId) : null;
   if (!user) {
-    user = store.users[0];
-    userId = user.id;
+    // 未ログイン時はブラウザごとに分離された専用のゲストセッションを発行（他人のデータと共有しない）
+    const guestId = `guest-${crypto.randomBytes(8).toString('hex')}`;
+    user = {
+      id: guestId,
+      username: guestId,
+      displayName: 'ゲスト学習者',
+      role: 'student',
+      plan: 'free',
+      isGuest: true,
+      passwordHash: '',
+      createdAt: new Date().toISOString(),
+    };
+    store.users.push(user);
+    store.workspaces[guestId] = createAccountWorkspace('学習者');
+    const newToken = createSessionToken(store, guestId);
+    saveStore(store);
+    if (res && !res.headersSent) {
+      res.setHeader('x-guest-token', newToken);
+    }
+    userId = guestId;
   }
   if (!store.workspaces[userId]) {
     store.workspaces[userId] = createAccountWorkspace(user.displayName);
@@ -310,25 +340,14 @@ function authRateLimit(req, res, next) {
 
 const FREE_DEMO_MODE = process.env.FREE_DEMO_MODE === 'true';
 
-function isProActive(req, user) {
+function isProActive(_req, user) {
   if (FREE_DEMO_MODE) return true;
-  if (user?.promoUnlocked === true && user?.plan === 'app_pro') {
-    if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
-      return Date.now() < new Date(user.planExpiresAt).getTime();
-    }
-    return true;
-  }
-  if (req.headers['x-app-env'] !== 'app' || user?.plan !== 'app_pro') return false;
+  if (user?.plan !== 'app_pro') return false;
   if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
     return Date.now() < new Date(user.planExpiresAt).getTime();
   }
   return true;
 }
-
-const DEFAULT_PROMO_HASHES = [
-  // SHA-256("MARUTSUKE-DEV-FREE")
-  '3168d03bf3eec6e1ba6a75ad46c80ec64ef56ca2e1d9afbba779d124ba8c5f30',
-];
 
 function verifyDeveloperPromoCode(rawCode) {
   const clean = String(rawCode || '').trim().toUpperCase();
@@ -343,10 +362,6 @@ function verifyDeveloperPromoCode(rawCode) {
   for (const code of envCodes) {
     const h = crypto.createHash('sha256').update(code).digest();
     if (crypto.timingSafeEqual(inputHash, h)) return true;
-  }
-  for (const hex of DEFAULT_PROMO_HASHES) {
-    const h = Buffer.from(hex, 'hex');
-    if (h.length === inputHash.length && crypto.timingSafeEqual(inputHash, h)) return true;
   }
   return false;
 }
@@ -529,8 +544,8 @@ app.post('/api/auth/register', authRateLimit, (req, res) => {
   if (!cleanUser || cleanUser.length > 32 || !/^[a-z0-9._-]+$/.test(cleanUser)) {
     return res.status(400).json({ error: 'ユーザーIDは半角英数字（._-）で32文字以内で入力してください' });
   }
-  if (!password || String(password).length < 4 || String(password).length > 128) {
-    return res.status(400).json({ error: '4文字以上のパスワードを入力してください' });
+  if (!password || String(password).length < 8 || String(password).length > 128) {
+    return res.status(400).json({ error: '8文字以上のパスワードを入力してください' });
   }
   if (store.users.some((u) => u.username === cleanUser)) {
     return res.status(409).json({ error: 'このユーザーIDはすでに登録されています' });
@@ -595,76 +610,27 @@ app.put('/api/account/profile', (req, res) => {
 
 app.put('/api/account/plan', (req, res) => {
   const store = loadStore();
-  const { user } = resolveUser(req, store);
-  const { plan, billingCycle } = req.body || {};
-  if (!['free', 'app_pro'].includes(plan)) {
-    return res.status(400).json({ error: '不正なプランです' });
+  const { user } = resolveUser(req, store, res);
+  const { plan } = req.body || {};
+  if (plan !== 'free') {
+    return res.status(403).json({ error: '有料プランの契約はStripe決済画面から行ってください' });
   }
-  if (plan === 'app_pro' && (!user || user.id === 'guest')) {
-    return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
-  }
-  if (plan === 'app_pro' && req.headers['x-app-env'] !== 'app') {
-    return res
-      .status(403)
-      .json({ error: 'Webブラウザからは契約手続き画面よりお申し込みください' });
-  }
-  user.plan = plan;
-  if (plan === 'app_pro') {
-    const validCycles = ['pass_7d', 'advance', 'monthly', 'yearly'];
-    user.billingCycle = validCycles.includes(billingCycle) ? billingCycle : 'monthly';
-    if (user.billingCycle === 'pass_7d') {
-      user.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    } else {
-      delete user.planExpiresAt;
-    }
-  } else {
-    delete user.billingCycle;
-    delete user.planExpiresAt;
-    delete user.promoUnlocked;
-  }
+  user.plan = 'free';
+  delete user.billingCycle;
+  delete user.planExpiresAt;
+  delete user.promoUnlocked;
   saveStore(store);
   res.json({ user: sanitizeUser(user) });
 });
 
-// ================= Google / Apple ソーシャルログイン API =================
-
-app.post('/api/auth/oauth', authRateLimit, (req, res) => {
-  const store = loadStore();
-  const { provider, email, displayName, providerUserId, role } = req.body || {};
-  if (!['google', 'apple'].includes(provider)) {
-    return res.status(400).json({ error: 'サポートされていないログイン方式です' });
-  }
-  const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 80);
-  const sub = String(providerUserId || cleanEmail || `${provider}-${Date.now()}`).slice(0, 80);
-  const oauthKey = `${provider}:${sub}`;
-
-  let found = store.users.find((u) => u.oauthKey === oauthKey || (cleanEmail && u.username === cleanEmail));
-  if (!found) {
-    const label = provider === 'apple' ? 'Appleユーザー' : 'Googleユーザー';
-    const name = String(displayName || (cleanEmail ? cleanEmail.split('@')[0] : label)).trim().slice(0, 40);
-    found = {
-      id: `user-${provider}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      username: cleanEmail || `${provider}_${sub.slice(0, 12)}`,
-      displayName: name,
-      role: ['student', 'parent', 'teacher'].includes(role) ? role : 'student',
-      plan: 'free',
-      authProvider: provider,
-      oauthKey,
-      passwordHash: '',
-      createdAt: new Date().toISOString(),
-    };
-    store.users.push(found);
-    store.workspaces[found.id] = createAccountWorkspace(found.displayName);
-  }
-  const token = createSessionToken(store, found.id);
-  saveStore(store);
-  res.json({ token, user: sanitizeUser(found), provider });
+app.post('/api/auth/oauth', authRateLimit, (_req, res) => {
+  return res.status(501).json({ error: 'ソーシャルログインは現在メンテナンス中です。ID・パスワードでログインしてください。' });
 });
 
 app.post('/api/auth/redeem-code', authRateLimit, (req, res) => {
   const store = loadStore();
-  const { user } = resolveUser(req, store);
-  if (!user || user.id === 'guest') {
+  const { user } = resolveUser(req, store, res);
+  if (isGuestUser(user)) {
     return res.status(401).json({ error: '開発者コードを適用するには先にログインしてください' });
   }
   const { code } = req.body || {};
@@ -679,12 +645,10 @@ app.post('/api/auth/redeem-code', authRateLimit, (req, res) => {
   res.json({ user: sanitizeUser(user), message: '開発者コードを確認しました！月額プランが無料で有効になりました。' });
 });
 
-// ================= 本番Web決済 & ログイン必須プラン契約 API =================
-
 app.post('/api/billing/subscribe', authRateLimit, async (req, res) => {
   const store = loadStore();
-  const { user } = resolveUser(req, store);
-  if (!user || user.id === 'guest') {
+  const { user } = resolveUser(req, store, res);
+  if (isGuestUser(user)) {
     return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
   }
   const { billingCycle } = req.body || {};
@@ -692,7 +656,6 @@ app.post('/api/billing/subscribe', authRateLimit, async (req, res) => {
   if (!allowedCycles.includes(billingCycle)) {
     return res.status(400).json({ error: '不正なプラン種別です' });
   }
-
   const stripeKey = process.env.STRIPE_SECRET_KEY;
   const priceMap = {
     pass_7d: process.env.STRIPE_PRICE_PASS7D,
@@ -701,74 +664,48 @@ app.post('/api/billing/subscribe', authRateLimit, async (req, res) => {
     yearly: process.env.STRIPE_PRICE_YEARLY,
   };
   const priceId = priceMap[billingCycle];
-
-  // Stripe本番キー設定時はStripe公式決済画面へ遷移
-  if (stripeKey && priceId) {
-    try {
-      const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
-      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
-      const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
-      const safeOrigin = `${proto}://${reqHost}`;
-      const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
-      const body = new URLSearchParams({
-        mode,
-        'line_items[0][price]': priceId,
-        'line_items[0][quantity]': '1',
-        success_url: `${safeOrigin}/?checkout=success`,
-        cancel_url: `${safeOrigin}/?checkout=cancel`,
-        client_reference_id: user.id,
-        'metadata[userId]': user.id,
-        'metadata[billingCycle]': String(billingCycle),
-      });
-      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${stripeKey}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Idempotency-Key': idempotencyKey,
-        },
-        body: body.toString(),
-      });
-      const data = await stripeRes.json();
-      if (!stripeRes.ok || !data.url) {
-        return res.status(502).json({ error: 'Stripe決済セッションの作成に失敗しました' });
-      }
-      return res.json({ mode: 'stripe', url: data.url });
-    } catch {
-      return res.status(502).json({ error: '決済サービスとの通信に失敗しました' });
+  if (!stripeKey || !priceId) {
+    return res.status(503).json({ error: 'Web決済はStripe設定の完了後に利用できます。' });
+  }
+  try {
+    const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
+    const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
+    const safeOrigin = `${proto}://${reqHost}`;
+    const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
+    const body = new URLSearchParams({
+      mode,
+      'line_items[0][price]': priceId,
+      'line_items[0][quantity]': '1',
+      success_url: `${safeOrigin}/?checkout=success`,
+      cancel_url: `${safeOrigin}/?checkout=cancel`,
+      client_reference_id: user.id,
+      'metadata[userId]': user.id,
+      'metadata[billingCycle]': String(billingCycle),
+    });
+    const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: body.toString(),
+    });
+    const data = await stripeRes.json();
+    if (!stripeRes.ok || !data.url) {
+      return res.status(502).json({ error: 'Stripe決済セッションの作成に失敗しました' });
     }
+    return res.json({ mode: 'stripe', url: data.url });
+  } catch {
+    return res.status(502).json({ error: '決済サービスとの通信に失敗しました' });
   }
-
-  // Stripe未設定時（無料デモ契約モード）：ログイン済みアカウントへ契約プランを即時有効化
-  user.plan = 'app_pro';
-  user.billingCycle = billingCycle;
-  user.promoUnlocked = true;
-  if (billingCycle === 'pass_7d') {
-    user.planExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  } else {
-    delete user.planExpiresAt;
-  }
-  saveStore(store);
-
-  const cycleLabel =
-    billingCycle === 'advance'
-      ? 'アドバンスプラン'
-      : billingCycle === 'pass_7d'
-      ? '7日短期パス'
-      : billingCycle === 'yearly'
-      ? 'プレミアム年額プラン'
-      : 'プレミアム月額プラン';
-  return res.json({
-    mode: 'activated',
-    user: sanitizeUser(user),
-    message: `${user.displayName}さんのアカウントで「${cycleLabel}」の契約が完了しました！`,
-  });
 });
 
 app.post('/api/billing/checkout', authRateLimit, async (req, res) => {
   const store = loadStore();
-  const { user } = resolveUser(req, store);
-  if (!user || user.id === 'guest') {
+  const { user } = resolveUser(req, store, res);
+  if (isGuestUser(user)) {
     return res.status(401).json({ error: 'プランを契約するにはログインしてください' });
   }
   const { billingCycle } = req.body || {};
@@ -887,7 +824,7 @@ app.post('/api/billing/webhook', (req, res) => {
 
 app.get('/api/state', (req, res) => {
   const store = loadStore();
-  const { user, db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store, res);
   res.json({
     user: sanitizeUser(user),
     ...db,
@@ -1625,6 +1562,7 @@ if (fs.existsSync(distDir)) {
 }
 
 const PORT = process.env.PORT || 3001;
+await restoreStoreFromExternalIfNeeded(ENC_DB_PATH);
 app.listen(PORT, () => {
-  console.log(`Marutsuke Sensei server running at http://localhost:${PORT}`);
+  console.log(`Marutsuke Sensei server running at http://localhost:${PORT} (persistence: ${getPersistenceDriverName()})`);
 });

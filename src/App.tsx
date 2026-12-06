@@ -50,8 +50,21 @@ type TabKey = 'prints' | 'understanding' | 'wrong' | 'report' | 'advice' | 'note
 export function App() {
   // ローカルキャッシュから0秒で即時描画し、バックグラウンドでサーバー同期
   const [state, setState] = useState<AppState>(() => getInitialLocalState());
-  const [activeTab, setActiveTab] = useState<TabKey>('prints');
-  const [gradingTarget, setGradingTarget] = useState<DailyPrint | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    if (typeof window === 'undefined') return 'prints';
+    const tab = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
+    const valid: TabKey[] = ['prints', 'understanding', 'wrong', 'report', 'advice', 'notes', 'settings'];
+    return tab && valid.includes(tab) ? tab : 'prints';
+  });
+  const [gradingTarget, setGradingTarget] = useState<DailyPrint | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const action = new URLSearchParams(window.location.search).get('action');
+    if (action === 'grade') {
+      const initial = getInitialLocalState();
+      return initial.weeklyPrints[0] || null;
+    }
+    return null;
+  });
   const [chatTarget, setChatTarget] = useState<{
     problem: ProblemItem;
     studentAnswerRead?: string;
@@ -493,7 +506,7 @@ export function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold cursor-pointer"
               >
                 <User className="w-3.5 h-3.5 text-[#E63946]" />
-                {state.user?.id === 'guest' ? 'ログイン/プラン' : state.user?.displayName}
+                {(state.user?.isGuest || state.user?.id === 'guest') ? 'ログイン/プラン' : state.user?.displayName}
               </button>
             </div>
           </div>
@@ -554,7 +567,7 @@ export function App() {
                 <User className="w-3.5 h-3.5 text-[#E63946]" />
               )}
               <span>
-                {state.user?.id === 'guest' ? 'アカウント・プラン' : state.user?.displayName}
+                {(state.user?.isGuest || state.user?.id === 'guest') ? 'アカウント・プラン' : state.user?.displayName}
               </span>
             </button>
           </div>
@@ -653,6 +666,7 @@ export function App() {
           <UnderstandingTestTab
             grade={state.settings.grade}
             difficulty={state.settings.difficulty}
+            maxQuestions={access.tier === 'pro' ? (access.isAdvance ? 10 : 20) : 5}
             onSyncedResult={({ wrongBank, schoolNotes, lastAdvice }) =>
               setState((prev) =>
                 prev
