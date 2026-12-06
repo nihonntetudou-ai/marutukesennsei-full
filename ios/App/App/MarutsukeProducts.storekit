@@ -1,0 +1,189 @@
+{
+  "identifier" : "E2F8C1A0-9B2D-4C1E-8A3F-100000000001",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "250",
+      "familyShareable" : false,
+      "internalID" : "6700000001",
+      "localizations" : [
+        {
+          "description" : "7日間すべてのAI採点・問題生成・チャット機能が使えます（買い切り）。",
+          "displayName" : "7日短期パス",
+          "locale" : "ja"
+        }
+      ],
+      "productID" : "jp.marutsuke.sensei.pass7d",
+      "referenceName" : "7日短期パス",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6700000000",
+    "_developerTeamID" : "TEAMID0000",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "ja_JP",
+    "_storefront" : "JPN",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21000001",
+      "localizations" : [
+
+      ],
+      "name" : "MarutsukePlans",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+            {
+              "eligibility" : [
+                "new",
+                "existing",
+                "expired"
+              ],
+              "internalID" : "OFFER001",
+              "isStackable" : false,
+              "paymentMode" : "free",
+              "referenceName" : "紹介オファー",
+              "subscriptionPeriod" : "P1M"
+            }
+          ],
+          "displayPrice" : "480",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6700000002",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "AIゲージ3倍・1日30問・丸つけ1日15回まで使える標準プラン。",
+              "displayName" : "アドバンスプラン",
+              "locale" : "ja"
+            }
+          ],
+          "productID" : "jp.marutsuke.sensei.advance.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "アドバンス月額",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+            {
+              "eligibility" : [
+                "new",
+                "existing",
+                "expired"
+              ],
+              "internalID" : "OFFER002",
+              "isStackable" : false,
+              "paymentMode" : "free",
+              "referenceName" : "プレミアム1ヶ月無料オファー",
+              "subscriptionPeriod" : "P1M"
+            }
+          ],
+          "displayPrice" : "780",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6700000003",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "AIゲージ6倍・1日最大1,000問・丸つけ回数無制限の最上位プラン。",
+              "displayName" : "プレミアム月額",
+              "locale" : "ja"
+            }
+          ],
+          "productID" : "jp.marutsuke.sensei.pro.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "プレミアム月額",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "7800",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6700000004",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "1年間ずっとAIゲージ6倍・無制限で使える年額プラン（2ヶ月分お得）。",
+              "displayName" : "プレミアム年額",
+              "locale" : "ja"
+            }
+          ],
+          "productID" : "jp.marutsuke.sensei.pro.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "プレミアム年額",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

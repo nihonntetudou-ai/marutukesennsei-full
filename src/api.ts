@@ -2,6 +2,7 @@ import { detectAppEnvironment } from './plans';
 import { getInitialLocalState, localFallbackApi, saveServerStateToLocalCache } from './localEngine';
 import {
   AccountRole,
+  AiGaugeState,
   AppState,
   BillingCycle,
   DailyPrint,
@@ -239,7 +240,7 @@ export async function updateSettings(settings: Partial<StudySettings>): Promise<
 
 export async function generateWeeklyPrints(
   settings?: StudySettings
-): Promise<{ source: string; weeklyPrints: DailyPrint[] }> {
+): Promise<{ source: string; weeklyPrints: DailyPrint[]; aiGauge?: AiGaugeState }> {
   try {
     const res = await fastFetch(
       `${getBaseUrl()}/prints/generate-week`,
@@ -280,6 +281,7 @@ export async function gradePrint(
   schoolNotes?: AppState['schoolNotes'];
   lastAdvice?: AppState['lastAdvice'];
   source: string;
+  aiGauge?: AiGaugeState;
 }> {
   try {
     const res = await fastFetch(
@@ -329,6 +331,7 @@ export async function recheckGradeItem(
   print: DailyPrint;
   wrongBank: AppState['wrongBank'];
   verdictMessage: string;
+  aiGauge?: AiGaugeState;
 }> {
   const res = await fastFetch(
     `${getBaseUrl()}/prints/${printId}/recheck-item`,
@@ -363,7 +366,7 @@ export async function createSchoolNote(payload: {
   title: string;
   memo: string;
   imageDataUrl?: string;
-}): Promise<{ note: SchoolNote; schoolNotes: SchoolNote[]; source: string }> {
+}): Promise<{ note: SchoolNote; schoolNotes: SchoolNote[]; source: string; aiGauge?: AiGaugeState }> {
   try {
     const res = await fastFetch(
       `${getBaseUrl()}/school-notes`,
@@ -394,7 +397,7 @@ export async function deleteSchoolNote(noteId: string): Promise<{ schoolNotes: S
   }
 }
 
-export async function fetchStudyAdvice(): Promise<{ advice: StudyAdvice }> {
+export async function fetchStudyAdvice(): Promise<{ advice: StudyAdvice; aiGauge?: AiGaugeState }> {
   try {
     const res = await fastFetch(
       `${getBaseUrl()}/advice`,

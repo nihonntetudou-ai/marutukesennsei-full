@@ -132,6 +132,11 @@ enum AccountRole: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+struct AiGaugeUsage: Codable, Equatable {
+    var usedPoints: Int = 0
+    var resetAt: Date = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
+}
+
 struct UserAccount: Codable, Identifiable, Equatable {
     var id: String
     var username: String

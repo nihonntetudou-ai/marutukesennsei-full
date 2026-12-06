@@ -171,6 +171,43 @@ struct PrintsTabView: View {
                 }
             }
 
+            // AIゲージ（%）表示バー（7日ごとに100%回復・0%になってもオフライン採点で継続）
+            let pct = store.aiGaugeRemainingPercent
+            Button {
+                showPlanSheet = true
+            } label: {
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        Label("AIゲージ \(pct)%", systemImage: "bolt.fill")
+                            .font(.caption2.bold())
+                            .foregroundStyle(pct == 0 ? Color.secondary : (pct < 30 ? Color.orange : Color.blue))
+                        Text(store.aiGaugeTierLabel)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.1), in: Capsule())
+                            .foregroundStyle(.blue)
+                        Spacer()
+                        Text(pct == 0 ? "0%消費モードで継続中" : "あと\(store.aiGaugeDaysUntilReset)日で100%回復")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.gray.opacity(0.16))
+                            Capsule()
+                                .fill(pct == 0 ? Color.gray : (pct < 30 ? Color.orange : Color.blue))
+                                .frame(width: geo.size.width * CGFloat(pct) / 100.0)
+                        }
+                    }
+                    .frame(height: 6)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
             HStack(spacing: 8) {
                 Label("今週の達成 \(gradedDays)/7日", systemImage: "flame.fill")
                     .font(.caption2.bold())

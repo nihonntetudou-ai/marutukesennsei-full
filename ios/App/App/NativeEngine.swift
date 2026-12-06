@@ -215,6 +215,7 @@ struct PersistedData: Codable {
     var printsByUser: [String: [DailyPrint]]
     var wrongByUser: [String: [WrongProblemRecord]]
     var notesByUser: [String: [SchoolNote]]
+    var aiGaugeByUser: [String: AiGaugeUsage]? = nil
 }
 
 @MainActor
@@ -225,12 +226,14 @@ final class AppStore: ObservableObject {
     @Published var weeklyPrints: [DailyPrint]
     @Published var wrongBank: [WrongProblemRecord]
     @Published var schoolNotes: [SchoolNote]
+    @Published var aiGaugeUsage: AiGaugeUsage = AiGaugeUsage()
     @Published var toastMessage: String?
 
     private var settingsMap: [String: StudySettings] = [:]
     private var printsMap: [String: [DailyPrint]] = [:]
     private var wrongMap: [String: [WrongProblemRecord]] = [:]
     private var notesMap: [String: [SchoolNote]] = [:]
+    private var aiGaugeMap: [String: AiGaugeUsage] = [:]
 
     private let encFileURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -266,12 +269,14 @@ final class AppStore: ObservableObject {
             self.printsMap = decoded.printsByUser
             self.wrongMap = decoded.wrongByUser
             self.notesMap = decoded.notesByUser
+            self.aiGaugeMap = decoded.aiGaugeByUser ?? [:]
 
             let s = decoded.settingsByUser[active.id] ?? StudySettings(studentName: active.displayName)
             self.settings = s
             self.weeklyPrints = decoded.printsByUser[active.id] ?? Self.generateWeek(settings: s, notes: [], wrong: [])
             self.wrongBank = decoded.wrongByUser[active.id] ?? []
             self.schoolNotes = decoded.notesByUser[active.id] ?? []
+            self.aiGaugeUsage = Self.normalizedGauge(self.aiGaugeMap[active.id])
             save()
         } else {
             let guest = UserAccount(
@@ -294,6 +299,51 @@ final class AppStore: ObservableObject {
             self.schoolNotes = []
             save()
         }
+    }
+
+    var aiGaugeMultiplier: Int {
+        guard currentUser.hasActivePro else { return 1 }
+        return currentUser.billingCycle == .advance ? 3 : 6
+    }
+
+    var aiGaugeMaxPoints: Int { aiGaugeMultiplier * 100 }
+
+    var aiGaugeTierLabel: String {
+        switch aiGaugeMultiplier {
+        case 6: return "Pro（6倍）"
+        case 3: return "アドバンス（3倍）"
+        default: return "無料（1倍）"
+        }
+    }
+
+    var aiGaugeRemainingPercent: Int {
+        let g = Self.normalizedGauge(aiGaugeUsage)
+        let rem = max(0, aiGaugeMaxPoints - min(aiGaugeMaxPoints, g.usedPoints))
+        return max(0, min(100, Int(round(Double(rem) / Double(aiGaugeMaxPoints) * 100.0))))
+    }
+
+    var aiGaugeDaysUntilReset: Int {
+        let g = Self.normalizedGauge(aiGaugeUsage)
+        let diff = g.resetAt.timeIntervalSinceNow
+        return max(1, Int(ceil(diff / 86400.0)))
+    }
+
+    private static func normalizedGauge(_ raw: AiGaugeUsage?) -> AiGaugeUsage {
+        let now = Date()
+        if let raw, raw.resetAt > now {
+            return raw
+        }
+        return AiGaugeUsage(
+            usedPoints: 0,
+            resetAt: Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(7 * 86400)
+        )
+    }
+
+    func consumeAiGauge(_ points: Int) {
+        var g = Self.normalizedGauge(aiGaugeUsage)
+        g.usedPoints = min(aiGaugeMaxPoints, g.usedPoints + points)
+        aiGaugeUsage = g
+        save()
     }
 
     var hasGeminiApiKey: Bool {
@@ -355,6 +405,7 @@ final class AppStore: ObservableObject {
         printsMap[uid] = weeklyPrints
         wrongMap[uid] = wrongBank
         notesMap[uid] = schoolNotes
+        aiGaugeMap[uid] = Self.normalizedGauge(aiGaugeUsage)
         if let idx = accounts.firstIndex(where: { $0.id == uid }) {
             accounts[idx] = currentUser
         }
@@ -364,7 +415,8 @@ final class AppStore: ObservableObject {
             settingsByUser: settingsMap,
             printsByUser: printsMap,
             wrongByUser: wrongMap,
-            notesByUser: notesMap
+            notesByUser: notesMap,
+            aiGaugeByUser: aiGaugeMap
         )
         if let data = try? JSONEncoder().encode(payload),
            let sealed = try? AES.GCM.seal(data, using: KeychainHelper.loadOrCreateMasterKey()),
@@ -486,6 +538,7 @@ final class AppStore: ObservableObject {
         weeklyPrints = printsMap[acc.id] ?? Self.generateWeek(settings: s, notes: [], wrong: [])
         wrongBank = wrongMap[acc.id] ?? []
         schoolNotes = notesMap[acc.id] ?? []
+        aiGaugeUsage = Self.normalizedGauge(aiGaugeMap[acc.id])
         save()
     }
 
@@ -577,10 +630,11 @@ final class AppStore: ObservableObject {
         eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
         let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
 
-        if !apiKey.isEmpty && eff.dailyProblemCount <= 20 {
+        if !apiKey.isEmpty && eff.dailyProblemCount <= 20 && aiGaugeRemainingPercent > 0 {
             if let aiDays = try? await callGeminiCreateAndVerifyWeek(settings: eff, apiKey: apiKey),
                !aiDays.isEmpty
             {
+                consumeAiGauge(10)
                 weeklyPrints = Self.enforceUniqueWeek(days: aiDays, settings: eff)
                 save()
                 showToast("AIが作問＆重複・正誤確認した1週間プリントを作成しました！")
@@ -1228,9 +1282,10 @@ final class AppStore: ObservableObject {
         let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
 
         // 1. Gemini Vision 高速採点（プレミアム＋APIキー設定時：画像に写っている問題そのものを読み取って採点）
-        if !apiKey.isEmpty,
+        if !apiKey.isEmpty && aiGaugeRemainingPercent > 0,
            let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey)
         {
+            consumeAiGauge(8)
             target.gradingResults = aiRes.results
             target.marginComment = aiRes.marginComment
             target.redPenAnnotations = aiRes.annotations
@@ -1884,7 +1939,7 @@ final class AppStore: ObservableObject {
     func askTeacher(problem: ProblemItem, redPenTip: String?, question: String) async -> String {
         let trimmedQ = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
-        if !apiKey.isEmpty, !trimmedQ.isEmpty {
+        if !apiKey.isEmpty, !trimmedQ.isEmpty, aiGaugeRemainingPercent > 0 {
             let tone = personaText(
                 gentle: "優しく丁寧で励ます口調（「〜ですね」「〜してみましょう」）。",
                 cool: "簡潔で論理的な口調（「要点は〜だ」「〜を確認しよう」）。",
@@ -1904,6 +1959,7 @@ final class AppStore: ObservableObject {
             答えをただ丸写しさせるのではなく、考え方のヒントや途中手順を分かりやすく200字以内で回答してください。
             """
             if let aiReply = try? await callGeminiText(prompt: prompt, apiKey: apiKey), !aiReply.isEmpty {
+                consumeAiGauge(2)
                 return aiReply
             }
         }

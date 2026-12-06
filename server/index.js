@@ -86,6 +86,10 @@ function createAccountWorkspace(studentName = '学習者') {
     wrongBank: [],
     schoolNotes: [],
     lastAdvice: null,
+    aiGaugeUsage: {
+      usedPoints: 0,
+      resetAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    },
   };
 }
 
@@ -339,6 +343,64 @@ function authRateLimit(req, res, next) {
 }
 
 const FREE_DEMO_MODE = process.env.FREE_DEMO_MODE === 'true';
+
+const AI_GAUGE_CYCLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getAiGaugeTier(req, user) {
+  const pro = isProActive(req, user);
+  if (!pro) return { multiplier: 1, maxPoints: 100, label: '無料（1倍）' };
+  if (user?.billingCycle === 'advance') {
+    return { multiplier: 3, maxPoints: 300, label: 'アドバンス（3倍）' };
+  }
+  return { multiplier: 6, maxPoints: 600, label: 'Pro（6倍）' };
+}
+
+function ensureAiGaugeUsage(db) {
+  const now = Date.now();
+  if (!db.aiGaugeUsage || !db.aiGaugeUsage.resetAt || now >= new Date(db.aiGaugeUsage.resetAt).getTime()) {
+    db.aiGaugeUsage = {
+      usedPoints: 0,
+      resetAt: new Date(now + AI_GAUGE_CYCLE_MS).toISOString(),
+    };
+  }
+  return db.aiGaugeUsage;
+}
+
+function getAiGaugeSnapshot(req, user, db) {
+  const tier = getAiGaugeTier(req, user);
+  const usage = ensureAiGaugeUsage(db);
+  const used = Math.min(tier.maxPoints, Math.max(0, Number(usage.usedPoints) || 0));
+  const remaining = Math.max(0, tier.maxPoints - used);
+  const remainingPercent = Math.max(0, Math.min(100, Math.round((remaining / tier.maxPoints) * 100)));
+  const resetMs = new Date(usage.resetAt).getTime();
+  const daysUntilReset = Math.max(1, Math.ceil((resetMs - Date.now()) / (24 * 60 * 60 * 1000)));
+  return {
+    remainingPercent,
+    usedPoints: used,
+    maxPoints: tier.maxPoints,
+    tierMultiplier: tier.multiplier,
+    tierLabel: tier.label,
+    resetAt: usage.resetAt,
+    daysUntilReset,
+  };
+}
+
+function canUseAiWithGauge(req, user, db) {
+  const snap = getAiGaugeSnapshot(req, user, db);
+  return snap.remainingPercent > 0;
+}
+
+function consumeAiGauge(req, user, db, costPoints) {
+  const usage = ensureAiGaugeUsage(db);
+  const tier = getAiGaugeTier(req, user);
+  usage.usedPoints = Math.min(tier.maxPoints, (Number(usage.usedPoints) || 0) + costPoints);
+  return getAiGaugeSnapshot(req, user, db);
+}
+
+function getEffectiveAiAllow(req, user, db) {
+  const hasKey = Boolean(db.settings?.geminiApiKey || process.env.GEMINI_API_KEY);
+  return hasKey && canUseAiWithGauge(req, user, db);
+}
 
 function isProActive(_req, user) {
   if (FREE_DEMO_MODE) return true;
@@ -829,6 +891,7 @@ app.get('/api/state', (req, res) => {
     user: sanitizeUser(user),
     ...db,
     settings: sanitizeSettings(db.settings),
+    aiGauge: getAiGaugeSnapshot(req, user, db),
   });
 });
 
@@ -874,9 +937,10 @@ app.post('/api/prints/generate-week', async (req, res) => {
     db.settings = { ...db.settings, ...patch };
   }
   const maxDaily = getMaxProblemsForUser(req, user);
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const effectiveSettings = {
     ...db.settings,
-    allowAiApi: pro,
+    allowAiApi: aiAllowed,
     dailyProblemCount: Math.min(maxDaily, Math.max(1, Number(db.settings.dailyProblemCount) || 5)),
   };
 
@@ -885,6 +949,9 @@ app.post('/api/prints/generate-week', async (req, res) => {
     schoolNotes: db.schoolNotes,
     wrongBank: db.wrongBank,
   });
+  if (source === 'gemini') {
+    consumeAiGauge(req, user, db, 10);
+  }
   // 新しい1週間プリントを作る前に、採点済みの過去プリントを履歴に自動保存して成績グラフから消えないようにする
   for (const oldPrint of db.weeklyPrints || []) {
     if (oldPrint.status === '採点済み') {
@@ -893,7 +960,7 @@ app.post('/api/prints/generate-week', async (req, res) => {
   }
   db.weeklyPrints = prints;
   saveStore(store);
-  res.json({ source, weeklyPrints: db.weeklyPrints });
+  res.json({ source, weeklyPrints: db.weeklyPrints, aiGauge: getAiGaugeSnapshot(req, user, db) });
 });
 
 function getMaxProblemsForUser(req, user) {
@@ -948,12 +1015,16 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   if (!isValidImageDataUrl(imageDataUrl)) {
     return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
   }
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const grading = await gradeUploadedPrint({
     print,
     imageDataUrl,
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
     simulatedQuality,
   });
+  if (grading.source === 'gemini') {
+    consumeAiGauge(req, user, db, 8);
+  }
 
   print.status = '採点済み';
   print.gradedAt = new Date().toISOString();
@@ -1065,6 +1136,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     schoolNotes: db.schoolNotes,
     lastAdvice: db.lastAdvice,
     source: grading.source,
+    aiGauge: getAiGaugeSnapshot(req, user, db),
   });
 });
 
@@ -1167,14 +1239,18 @@ app.post('/api/prints/:id/recheck-item', async (req, res) => {
     estimatedMinutes: 5,
   };
 
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const rechecked = await recheckGradedItem({
     problem: prob,
     isPhotoDetected: !builtinProb,
     currentResult: item,
     correctedAnswerText,
     appealComment,
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
   });
+  if (rechecked.source === 'gemini') {
+    consumeAiGauge(req, user, db, 2);
+  }
 
   item.mark = rechecked.mark;
   item.studentAnswerRead = rechecked.studentAnswerRead;
@@ -1206,6 +1282,7 @@ app.post('/api/prints/:id/recheck-item', async (req, res) => {
     print,
     wrongBank: db.wrongBank,
     verdictMessage: rechecked.verdictMessage,
+    aiGauge: getAiGaugeSnapshot(req, user, db),
   });
 });
 
@@ -1228,13 +1305,17 @@ app.post('/api/school-notes', async (req, res) => {
   if (!isValidImageDataUrl(imageDataUrl)) {
     return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
   }
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const analysis = await analyzeSchoolNote({
     subject: subject || '算数・数学',
     title: title || '学校のノート',
     memo: memo || '',
     imageDataUrl,
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
   });
+  if (analysis.source === 'gemini') {
+    consumeAiGauge(req, user, db, 2);
+  }
 
   const note = {
     id: `note-${Date.now()}`,
@@ -1249,7 +1330,7 @@ app.post('/api/school-notes', async (req, res) => {
 
   db.schoolNotes.unshift(note);
   saveStore(store);
-  res.json({ note, schoolNotes: db.schoolNotes, source: analysis.source });
+  res.json({ note, schoolNotes: db.schoolNotes, source: analysis.source, aiGauge: getAiGaugeSnapshot(req, user, db) });
 });
 
 app.delete('/api/school-notes/:id', (req, res) => {
@@ -1262,34 +1343,42 @@ app.delete('/api/school-notes/:id', (req, res) => {
 
 app.post('/api/advice', async (req, res) => {
   const store = loadStore();
-  const { user, db } = resolveUser(req, store);
-  const pro = isProActive(req, user);
+  const { user, db } = resolveUser(req, store, res);
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const advice = await generatePersonalizedAdvice({
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
     weeklyPrints: db.weeklyPrints || [],
     wrongBank: db.wrongBank || [],
     schoolNotes: db.schoolNotes || [],
   });
+  if (advice?.source === 'gemini') {
+    consumeAiGauge(req, user, db, 5);
+  }
   db.lastAdvice = advice;
   saveStore(store);
-  res.json({ advice });
+  res.json({ advice, aiGauge: getAiGaugeSnapshot(req, user, db) });
 });
 
 app.post('/api/problems/similar', async (req, res) => {
   const store = loadStore();
-  const { user, db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store, res);
   if (!isProActive(req, user)) {
     return res.status(403).json({ error: '類題生成はプレミアムプラン限定です' });
   }
   const { problem } = req.body || {};
   if (!problem) return res.status(400).json({ error: 'problem is required' });
-  const result = await generateSimilarProblems({ problem, settings: { ...db.settings, allowAiApi: true } });
-  res.json(result);
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
+  const result = await generateSimilarProblems({ problem, settings: { ...db.settings, allowAiApi: aiAllowed } });
+  if (result.source === 'gemini') {
+    consumeAiGauge(req, user, db, 5);
+    saveStore(store);
+  }
+  res.json({ ...result, aiGauge: getAiGaugeSnapshot(req, user, db) });
 });
 
 app.post('/api/chat-question', async (req, res) => {
   const store = loadStore();
-  const { user, db } = resolveUser(req, store);
+  const { user, db } = resolveUser(req, store, res);
   if (!isProActive(req, user)) {
     return res.status(403).json({ error: '先生チャットはプレミアムプラン限定です' });
   }
@@ -1297,15 +1386,20 @@ app.post('/api/chat-question', async (req, res) => {
   if (!problem || !question) {
     return res.status(400).json({ error: 'problem and question are required' });
   }
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
   const result = await answerQuestionInContext({
     problem,
     studentAnswerRead,
     redPenComment,
     question,
     history,
-    settings: { ...db.settings, allowAiApi: true },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
   });
-  res.json(result);
+  if (result.source === 'gemini') {
+    consumeAiGauge(req, user, db, 2);
+    saveStore(store);
+  }
+  res.json({ ...result, aiGauge: getAiGaugeSnapshot(req, user, db) });
 });
 
 app.get('/api/monthly-report', async (req, res) => {
@@ -1472,7 +1566,11 @@ app.post('/api/understanding-test/grade', async (req, res) => {
     });
   }
 
-  const graded = await gradeStepByStepTest({ items, settings: { ...db.settings, allowAiApi: pro } });
+  const aiAllowed = getEffectiveAiAllow(req, user, db);
+  const graded = await gradeStepByStepTest({ items, settings: { ...db.settings, allowAiApi: aiAllowed } });
+  if (graded.source === 'gemini') {
+    consumeAiGauge(req, user, db, 5);
+  }
   const wrongTips = [];
 
   for (const r of graded.results) {
@@ -1550,6 +1648,7 @@ app.post('/api/understanding-test/grade', async (req, res) => {
     wrongBank: db.wrongBank,
     schoolNotes: db.schoolNotes,
     lastAdvice: db.lastAdvice,
+    aiGauge: getAiGaugeSnapshot(req, user, db),
   });
 });
 

@@ -187,6 +187,7 @@ export function App() {
               ...prev,
               settings: targetSettings,
               weeklyPrints: res.weeklyPrints,
+              aiGauge: res.aiGauge ?? prev.aiGauge,
             }
           : prev
       );
@@ -226,6 +227,7 @@ export function App() {
               wrongBank: res.wrongBank,
               schoolNotes: res.schoolNotes ?? prev.schoolNotes,
               lastAdvice: res.lastAdvice !== undefined ? res.lastAdvice : prev.lastAdvice,
+              aiGauge: res.aiGauge ?? prev.aiGauge,
             }
           : prev
       );
@@ -581,6 +583,46 @@ export function App() {
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-[#E63946] font-bold border border-rose-200">
               今週の達成 {gradedDaysCount}/7日
             </span>
+            {(() => {
+              const g = state.aiGauge ?? {
+                remainingPercent: 100,
+                usedPoints: 0,
+                maxPoints: access.tier === 'pro' ? (access.isAdvance ? 300 : 600) : 100,
+                tierMultiplier: access.tier === 'pro' ? (access.isAdvance ? 3 : 6) : 1,
+                tierLabel: access.tier === 'pro' ? (access.isAdvance ? 'アドバンス（3倍）' : 'Pro（6倍）') : '無料（1倍）',
+                resetAt: '',
+                daysUntilReset: 7,
+              };
+              const isEmpty = g.remainingPercent <= 0;
+              const isLow = !isEmpty && g.remainingPercent < 30;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setAccountModalOpen(true)}
+                  title={`7日ごとに100%回復（あと${g.daysUntilReset}日）`}
+                  className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full font-bold border cursor-pointer transition ${
+                    isEmpty
+                      ? 'bg-stone-100 text-stone-700 border-stone-300'
+                      : isLow
+                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                      : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100'
+                  }`}
+                >
+                  <span>⚡ AI {g.remainingPercent}%</span>
+                  <span className="w-14 h-2 rounded-full bg-white/90 border border-black/10 overflow-hidden inline-block">
+                    <span
+                      className={`block h-full transition-all duration-300 ${
+                        isEmpty ? 'bg-stone-400' : isLow ? 'bg-amber-500' : 'bg-sky-500'
+                      }`}
+                      style={{ width: `${g.remainingPercent}%` }}
+                    />
+                  </span>
+                  <span className="text-[10px] opacity-80">
+                    {isEmpty ? '0%消費モード' : `${g.tierLabel}・あと${g.daysUntilReset}日回復`}
+                  </span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={() => setTimerRunning((v) => !v)}

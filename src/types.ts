@@ -196,6 +196,16 @@ export interface MonthlyReportData {
   teacher_comment: string;
 }
 
+export interface AiGaugeState {
+  remainingPercent: number;
+  usedPoints: number;
+  maxPoints: number;
+  tierMultiplier: 1 | 3 | 6;
+  tierLabel: string;
+  resetAt: string;
+  daysUntilReset: number;
+}
+
 export interface AppState {
   user?: UserAccount;
   settings: StudySettings;
@@ -203,4 +213,5 @@ export interface AppState {
   wrongBank: WrongProblemRecord[];
   schoolNotes: SchoolNote[];
   lastAdvice?: StudyAdvice;
+  aiGauge?: AiGaugeState;
 }
