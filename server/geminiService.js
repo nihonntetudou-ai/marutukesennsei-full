@@ -670,18 +670,17 @@ export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, setting
 
   if (apiKey && parsedImg) {
     try {
-      const qList = (print?.problems || [])
-        .map((p, i) => `Q${i + 1} (id:${p.id}) 問題:${p.question} 正解:${p.answer}`)
-        .join('\n');
-      const prompt = `最重要ルール：アップロードされた画像は「参考プリント」とは別の問題（学校のプリント・市販ドリル・自由手書き）である可能性が高いです。
-1. まず画像内に実際に書かれている問題・計算式・文章・生徒の解答をそのまま正確に読み取ってください。
-2. 画像内の問題が下の参考プリントと明らかに同じ問題である場合のみ matchesReferencePrint を true にし、該当 problemId を使ってください。
-3. それ以外（別の問題・ノート・手書き）の場合は、絶対に参考プリントの問題へすり替えず、matchesReferencePrint を false にして、画像に書かれている各問題を1問ずつ detectedQuestion に記載し、正誤（○/△/×）と赤ペン解説を返してください。
-
-【参考：選択中プリント】
-${qList}
-
-JSON形式: {"matchesReferencePrint":false,"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
+      const ocrHint = ocrText && String(ocrText).trim()
+        ? `\n【自社AI OCRの読み取り補助（必ず画像を正として確認すること）】\n${String(ocrText).trim()}\n`
+        : '';
+      const prompt = `あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
+アップロードされた画像に実際に写っている問題・計算式・文章・生徒の解答だけをそのまま正確に読み取り、1問ずつ採点してください。
+【厳守ルール】
+1. 画像に書かれていない問題を勝手に作ったり、別プリント（Day 1等）の問題へすり替えたりすることは絶対禁止です。
+2. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
+3. detectedQuestion には画像に実際に書かれていた問題文・式をそのまま記載してください。
+${ocrHint}
+JSON形式: {"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
       const aiRes = await callGemini(
         apiKey,
         [
@@ -693,12 +692,10 @@ JSON形式: {"matchesReferencePrint":false,"handwritingQuality":"良好","layout
       );
       const rawResults = Array.isArray(aiRes?.results) ? aiRes.results : [];
       if (rawResults.length > 0) {
-        const refIds = new Set((print?.problems || []).map((p) => p.id));
-        const hasExactMatch = aiRes.matchesReferencePrint === true && rawResults.some((r) => refIds.has(r.problemId));
         const mapped = rawResults.map((r, idx) => {
           const mark = r.mark === '○' || r.mark === '◯' ? '○' : r.mark === '△' ? '△' : '×';
           return {
-            problemId: hasExactMatch && refIds.has(r.problemId) ? r.problemId : `img-${idx}-${Date.now()}`,
+            problemId: `img-${idx}-${Date.now()}`,
             detectedSubject: r.detectedSubject || '算数・数学',
             detectedQuestion: r.detectedQuestion || '画像から読み取った問題',
             mark,

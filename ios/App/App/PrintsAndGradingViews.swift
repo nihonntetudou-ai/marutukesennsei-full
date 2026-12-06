@@ -171,36 +171,55 @@ struct PrintsTabView: View {
                 }
             }
 
-            // AIゲージ（%）表示バー（7日ごとに100%回復・0%になってもオフライン採点で継続）
-            let pct = store.aiGaugeRemainingPercent
+            // AI利用ステータス（Proは無制限・パーセンテージ非表示・バーは自社AI利用時のみ表示）
             Button {
                 showPlanSheet = true
             } label: {
                 VStack(spacing: 5) {
-                    HStack(spacing: 6) {
-                        Label("AIゲージ \(pct)%", systemImage: "bolt.fill")
-                            .font(.caption2.bold())
-                            .foregroundStyle(pct == 0 ? Color.secondary : (pct < 30 ? Color.orange : Color.blue))
-                        Text(store.aiGaugeTierLabel)
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.1), in: Capsule())
-                            .foregroundStyle(.blue)
-                        Spacer()
-                        Text(pct == 0 ? "0%消費モードで継続中" : "あと\(store.aiGaugeDaysUntilReset)日で100%回復")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.gray.opacity(0.16))
-                            Capsule()
-                                .fill(pct == 0 ? Color.gray : (pct < 30 ? Color.orange : Color.blue))
-                                .frame(width: geo.size.width * CGFloat(pct) / 100.0)
+                    if store.currentUser.hasActivePro {
+                        HStack(spacing: 6) {
+                            Label("Proプラン：AI採点・作問 無制限", systemImage: "crown.fill")
+                                .font(.caption2.bold())
+                                .foregroundStyle(Color.redPen)
+                            Spacer()
+                            Text(store.isUsingGeminiApi ? "Gemini API＋自社AI" : "自社AI")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.redPen.opacity(0.12), in: Capsule())
+                                .foregroundStyle(Color.redPen)
                         }
+                    } else if store.isUsingGeminiApi {
+                        HStack(spacing: 6) {
+                            Label("Gemini API＋自社AI 併用中", systemImage: "sparkles")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Text("Proで回数無制限")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        let pct = store.aiGaugeRemainingPercent
+                        HStack(spacing: 6) {
+                            Label("自社AI 利用枠", systemImage: "bolt.fill")
+                                .font(.caption2.bold())
+                                .foregroundStyle(pct == 0 ? Color.secondary : (pct < 30 ? Color.orange : Color.blue))
+                            Spacer()
+                            Text(pct == 0 ? "あと\(store.aiGaugeDaysUntilReset)日で回復・Proで無制限" : "Proで無制限")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.gray.opacity(0.16))
+                                Capsule()
+                                    .fill(pct == 0 ? Color.gray : (pct < 30 ? Color.orange : Color.blue))
+                                    .frame(width: geo.size.width * CGFloat(pct) / 100.0)
+                            }
+                        }
+                        .frame(height: 6)
                     }
-                    .frame(height: 6)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -391,11 +410,12 @@ struct PrintsTabView: View {
             // 学校プリント風ヘッダー枠
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
+                    let hasPhotoResults = !(pr.gradingResults ?? []).filter { r in !pr.problems.contains(where: { $0.id == r.problemId }) }.isEmpty
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(pr.title)
+                        Text(hasPhotoResults ? "写真・手書きのAI採点結果" : pr.title)
                             .font(.subheadline.bold())
                             .foregroundStyle(.black)
-                        Text("\(store.settings.schoolName.isEmpty ? "秋田県入試対策プリント" : store.settings.schoolName) \(store.settings.className)  氏名：\(store.settings.studentName)")
+                        Text("\(store.settings.schoolName.isEmpty ? "学習プリント" : store.settings.schoolName) \(store.settings.className)  氏名：\(store.settings.studentName)")
                             .font(.caption)
                             .foregroundStyle(.black.opacity(0.75))
                     }
@@ -734,7 +754,7 @@ struct GradingSheetView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("写真・手書きのAI直接採点")
                             .font(.headline.bold())
-                        Text("写真や手書きに書かれた文字・計算式をそのまま認識して採点します（\(latestPrint.title)と一致する場合のみ自動照合）。")
+                        Text("写真や手書きに書かれた文字・計算式だけを読み取ってそのまま採点します（Day 1などの別問題とは切り離されています）。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
@@ -742,7 +762,7 @@ struct GradingSheetView: View {
                             if store.hasGeminiApiKey && store.settings.externalAiConsentGranted {
                                 Image(systemName: "sparkles")
                                     .foregroundStyle(.green)
-                                Text("Gemini API 有効（画像そのまま高精度採点）")
+                                Text("Gemini API＋自社AI 有効（画像そのまま高精度採点）")
                                     .font(.caption2.bold())
                                     .foregroundStyle(.green)
                             } else if store.hasGeminiApiKey && !store.settings.externalAiConsentGranted {
@@ -765,36 +785,13 @@ struct GradingSheetView: View {
                             } else {
                                 Image(systemName: "cpu")
                                     .foregroundStyle(.secondary)
-                                Text("オンデバイスVision採点（設定タブでGemini APIキーを登録可）")
+                                Text("自社AI（オンデバイスVision）採点中（設定タブでGemini APIも併用可）")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
                         }
                         .padding(.top, 2)
                     }
-
-                    // 選択中プリントの参照用リスト（別の写真でもすり替えずそのまま認識採点します）
-                    DisclosureGroup("参考：選択中のプリント問題（\(latestPrint.title)・全 \(latestPrint.problems.count) 問）") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(latestPrint.problems.prefix(15).enumerated()), id: \.element.id) { idx, prob in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("問\(idx + 1) [\(prob.subject.rawValue)] \(prob.unit)")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(Color.redPen)
-                                    Text(prob.question)
-                                        .font(.caption)
-                                        .foregroundStyle(.primary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                        .padding(.top, 6)
-                    }
-                    .font(.caption.bold())
-                    .padding(12)
-                    .officialGlassCard(cornerRadius: 14)
 
                     Picker("入力方法", selection: $mode) {
                         ForEach(InputMode.allCases) { m in
@@ -1013,18 +1010,10 @@ struct GradingSheetView: View {
             }
 
             ForEach(Array(results.prefix(15).enumerated()), id: \.element.id) { idx, r in
-                let matchedProb = latestPrint.problems.first(where: { $0.id == r.problemId })
                 HStack(alignment: .top, spacing: 10) {
                     RedPenMarkView(mark: r.mark, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
-                        if let prob = matchedProb {
-                            Text("問\(idx + 1) [\(prob.subject.rawValue)] \(prob.unit)")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
-                            Text(prob.question)
-                                .font(.caption)
-                                .lineLimit(2)
-                        } else if let dq = r.detectedQuestion, !dq.isEmpty {
+                        if let dq = r.detectedQuestion, !dq.isEmpty {
                             Text("問\(idx + 1)（画像から読み取った問題）")
                                 .font(.caption.bold())
                                 .foregroundStyle(Color.redPen)

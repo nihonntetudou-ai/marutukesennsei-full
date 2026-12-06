@@ -357,6 +357,10 @@ final class AppStore: ObservableObject {
         save()
     }
 
+    var isUsingGeminiApi: Bool {
+        hasGeminiApiKey && settings.externalAiConsentGranted
+    }
+
     var hasGeminiApiKey: Bool {
         !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
     }
@@ -669,18 +673,18 @@ final class AppStore: ObservableObject {
         var eff = settings
         eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
         let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
-        if !apiKey.isEmpty && settings.externalAiConsentGranted && eff.dailyProblemCount <= 20 && aiGaugeRemainingPercent > 0 {
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && eff.dailyProblemCount <= 20 && (currentUser.hasActivePro || aiGaugeRemainingPercent > 0) {
             if let aiDays = try? await callGeminiCreateAndVerifyWeek(settings: eff, apiKey: apiKey),
                !aiDays.isEmpty
             {
-                consumeAiGauge(10)
+                if !currentUser.hasActivePro { consumeAiGauge(10) }
                 weeklyPrints = Self.enforceUniqueWeek(days: aiDays, settings: eff)
                 save()
                 showToast("Gemini AIが作問＆重複・正誤確認した1週間プリントを作成しました！")
                 return
             }
         }
-        if aiGaugeRemainingPercent > 0 {
+        if !currentUser.hasActivePro && !isUsingGeminiApi && aiGaugeRemainingPercent > 0 {
             consumeAiGauge(5)
         }
         weeklyPrints = Self.enforceUniqueWeek(
@@ -1294,51 +1298,44 @@ final class AppStore: ObservableObject {
         var target = weeklyPrints[pIdx]
         let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
 
-        // 1. Google Gemini Vision API（APIキー設定＆外部送信同意時：画像に写っている問題そのものを直接認識・採点）
+        // 自社AI（オンデバイス Apple Vision OCR）でまず画像内の文字・数式を読み取る（Day 1等の問題は一切渡さない）
+        let ocrLines = await recognizeTextLines(from: img)
+        let ocrJoined = ocrLines.joined(separator: "\n")
+
+        // 1. Google Gemini Vision API ＋ 自社AI併用（Day 1の問題は一切教えずに画像のみを採点）
         var usedGemini = false
-        if !apiKey.isEmpty && settings.externalAiConsentGranted && aiGaugeRemainingPercent > 0 {
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && (currentUser.hasActivePro || aiGaugeRemainingPercent > 0) {
             do {
-                let aiRes = try await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey)
+                let aiRes = try await callGeminiVisionGrade(jpegData: img, ocrHintLines: ocrLines, apiKey: apiKey)
                 if !aiRes.results.isEmpty {
-                    consumeAiGauge(8)
                     target.gradingResults = aiRes.results
                     target.marginComment = aiRes.marginComment
                     target.redPenAnnotations = aiRes.annotations
                     let circles = aiRes.results.filter { $0.mark == .circle }.count
                     target.hanamaruEarned = Double(circles) / Double(aiRes.results.count) >= 0.8
                     usedGemini = true
-                    showToast("Gemini AIで採点しました！")
+                    showToast("Gemini API＋自社AIで採点しました！")
                 }
             } catch {
-                showToast("Gemini APIエラー: \(error.localizedDescription)（端末内OCRで続行）")
+                showToast("Gemini APIエラー: \(error.localizedDescription)（自社AIで採点します）")
             }
         }
         if !usedGemini {
-            // 2. フォールバック：オンデバイス Apple Vision OCR ＋ 自社数式・語句採点エンジン
-            if aiGaugeRemainingPercent > 0 {
+            // 2. 自社AI（オンデバイス Apple Vision OCR ＋ 自社数式・語句採点エンジン）のみで画像の内容をそのまま採点
+            if !currentUser.hasActivePro && aiGaugeRemainingPercent > 0 {
                 consumeAiGauge(5)
             }
-            let ocrLines = await recognizeTextLines(from: img)
-            let ocrJoined = ocrLines.joined(separator: "\n")
-
-            // 画像内に計算式・問題が書かれていれば、今日のプリントと決めつけずその式を直接採点する
             let detectedMathResults = evaluateMathLines(ocrLines)
-            let matchesSelectedPrint = target.problems.contains { prob in
-                let qHead = String(prob.question.components(separatedBy: .newlines).first ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let prefix = String(qHead.prefix(10))
-                return !ocrJoined.isEmpty && prefix.count >= 8 && ocrJoined.contains(prefix)
-            }
 
-            if !detectedMathResults.isEmpty && !matchesSelectedPrint {
+            if !detectedMathResults.isEmpty {
                 let circles = detectedMathResults.filter { $0.mark == .circle }.count
                 let acc = Int(round(Double(circles) / Double(detectedMathResults.count) * 100))
                 target.gradingResults = detectedMathResults
                 target.hanamaruEarned = acc >= 80
                 target.marginComment = personaText(
-                    gentle: "写真に書かれた\(detectedMathResults.count)問を読み取って採点しました！（正答率\(acc)%）",
-                    cool: "画像内の問題（\(detectedMathResults.count)問）を直接解析・採点。正答率\(acc)%。",
-                    passionate: "画像の\(detectedMathResults.count)問をしっかり読み取って採点したぞ！（正答率\(acc)%）"
+                    gentle: "自社AIが写真に書かれた\(detectedMathResults.count)問を読み取って採点しました！（正答率\(acc)%）",
+                    cool: "自社AIが画像内の問題（\(detectedMathResults.count)問）を直接解析・採点。正答率\(acc)%。",
+                    passionate: "自社AIが画像の\(detectedMathResults.count)問をしっかり読み取って採点したぞ！（正答率\(acc)%）"
                 )
                 target.redPenAnnotations = detectedMathResults.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
                     RedPenAnnotation(
@@ -1351,90 +1348,41 @@ final class AppStore: ObservableObject {
                     )
                 }
             } else if ocrJoined.isEmpty {
-                // 文字が1文字も読めなかった場合：絶対に今日のプリント（別問題）へすり替えない！
                 target.gradingResults = [
                     GradingResultItem(
                         problemId: "ocr-unreadable-0",
                         detectedQuestion: "画像から問題・文字を読み取れませんでした",
                         mark: .triangle,
                         studentAnswerRead: "（文字を認識できませんでした）",
-                        reason: "写真が不鮮明・文字が小さい、または問題が写っていないため採点できませんでした（他の問題にはすり替えません）。明るくはっきり撮り直すか、「理解度＆途中式テスト」から文字入力で採点してください。",
+                        reason: "写真が不鮮明・文字が小さい、または問題が写っていないため採点できませんでした。明るくはっきり撮り直すか、設定タブでGemini APIキーを登録してお試しください。",
                         isHandwritingIssue: true,
                         mistakeTag: .careless,
                         redPenTip: "もう一度はっきり撮影してね"
                     )
                 ]
                 target.hanamaruEarned = false
-                target.marginComment = "画像から文字を読み取れませんでした（別問題にはすり替えません）"
+                target.marginComment = "画像から文字を読み取れませんでした"
                 target.redPenAnnotations = []
-            } else if !matchesSelectedPrint {
-                // 画像に文字は写っているが今日のプリントとは無関係な別問題の場合、今日のプリントに当てはめず各行をそのまま表示
+            } else {
                 let meaningfulLines = ocrLines
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
                     .prefix(10)
                 target.gradingResults = meaningfulLines.enumerated().map { idx, line in
                     GradingResultItem(
-                        problemId: "ocr-other-\(idx)",
+                        problemId: "ocr-line-\(idx)-\(UUID().uuidString.prefix(4))",
                         detectedQuestion: line,
                         mark: .triangle,
                         studentAnswerRead: line,
-                        reason: "画像から「\(line)」を読み取りました（選択中のプリントとは別問題のためすり替えずそのまま表示しています）。計算式は「式 = 答え」の形で自動○×採点します。",
+                        reason: "自社AIが画像から「\(line)」を読み取りました。計算式は「式 = 答え」の形で自動○×採点し、文章題・漢字・英語はGemini API有効時に詳細採点します。",
                         isHandwritingIssue: false,
                         mistakeTag: .knowledge,
                         redPenTip: "画像から読み取り済み"
                     )
                 }
                 target.hanamaruEarned = false
-                target.marginComment = "画像内の\(meaningfulLines.count)行を読み取りました（選択中のプリントとは別問題）"
+                target.marginComment = "自社AIが画像内の\(meaningfulLines.count)行を読み取りました"
                 target.redPenAnnotations = []
-            } else {
-                // 実際に画像内に選択中プリントの文字・答えが含まれている場合のみ、読み取れた問題だけを厳密に照合
-                var results: [GradingResultItem] = []
-                for prob in target.problems {
-                    if ocrJoined.contains(prob.answer) {
-                        results.append(GradingResultItem(
-                            problemId: prob.id,
-                            detectedQuestion: prob.question,
-                            mark: .circle,
-                            studentAnswerRead: "\(prob.answer)（画像から確認）",
-                            reason: "「\(prob.unit)」画像から正解を確認できました！◯です！",
-                            isHandwritingIssue: false,
-                            mistakeTag: nil,
-                            redPenTip: "バッチリ正解！"
-                        ))
-                    } else {
-                        results.append(GradingResultItem(
-                            problemId: prob.id,
-                            detectedQuestion: prob.question,
-                            mark: .triangle,
-                            studentAnswerRead: "（画像から正解「\(prob.answer)」を確認できませんでした）",
-                            reason: "「\(prob.unit)」の答えが画像から見つからないか、誤りがあります。途中式や答えを確認して手動で◯/△/×を調整することもできます。",
-                            isHandwritingIssue: true,
-                            mistakeTag: .careless,
-                            redPenTip: "答えをもう一度確認しよう"
-                        ))
-                    }
-                }
-                let circles = results.filter { $0.mark == .circle }.count
-                let acc = results.isEmpty ? 0 : Int(round(Double(circles) / Double(results.count) * 100))
-                target.gradingResults = results
-                target.hanamaruEarned = acc >= 80
-                target.marginComment = personaText(
-                    gentle: "画像から読み取って照合しました（正答率\(acc)%）！",
-                    cool: "画像OCR照合完了（正答率\(acc)%）。",
-                    passionate: "画像からしっかり確認したぞ（正答率\(acc)%）！"
-                )
-                target.redPenAnnotations = results.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
-                    RedPenAnnotation(
-                        id: "pin-\(i)",
-                        problemId: r.problemId,
-                        xRatio: 0.28 + Double(i) * 0.22,
-                        yRatio: 0.28 + Double(i) * 0.22,
-                        label: "△ 確認",
-                        comment: r.redPenTip
-                    )
-                }
             }
         }
 
@@ -2289,27 +2237,25 @@ final class AppStore: ObservableObject {
     }
 
     private func callGeminiVisionGrade(
-        print: DailyPrint,
         jpegData: Data,
+        ocrHintLines: [String],
         apiKey: String
     ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
         let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
         let uprightData = normalizedJPEGForAPI(jpegData)
-        let qList = print.problems.enumerated().map { i, p in
-            "Q\(i + 1) (id:\(p.id)) 問題:\(p.question) 正解:\(p.answer)"
-        }.joined(separator: "\n")
+        let ocrHintSection = ocrHintLines.isEmpty
+            ? ""
+            : "\n【自社AIオンデバイスOCRの読み取り補助（誤読の可能性があるため必ず画像を正として確認すること）】\n\(ocrHintLines.prefix(20).joined(separator: "\n"))\n"
 
         let prompt = """
-        最重要ルール：アップロードされた画像は「参考プリント」とは全く別の問題（学校のプリント・市販ドリル・自由手書き）である可能性が高いです。
-        1. まず画像内に実際に書かれている問題・計算式・文章・生徒の解答をそのまま正確に読み取ってください。
-        2. 画像内の問題が下の参考プリントと明らかに同じ問題である場合のみ matchesReferencePrint を true にし、該当 problemId を使ってください。
-        3. それ以外（別の問題・ノート・手書き）の場合は、絶対に参考プリントの問題へすり替えず、matchesReferencePrint を false にして、画像に書かれている各問題を1問ずつ detectedQuestion に記載し、正誤（○/△/×）と赤ペン解説を返してください。
-        4. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○にしてください。
-
-        【参考：選択中プリント】
-        \(qList)
-
-        JSON形式: {"matchesReferencePrint":false,"marginComment":"一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
+        アップロードされた画像に実際に写っている問題・計算式・文章・生徒の解答だけをそのまま正確に読み取り、1問ずつ採点してください。
+        【厳守ルール】
+        1. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
+        2. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
+        3. detectedQuestion には画像に実際に書かれていた問題文・式をそのまま記載してください。
+        \(ocrHintSection)
+        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
 
         let body: [String: Any] = [
@@ -2348,60 +2294,22 @@ final class AppStore: ObservableObject {
         let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(cleanText.utf8))
         let rawItems = decoded.results ?? []
 
-        let hasExactReferenceMatch = decoded.matchesReferencePrint == true &&
-            rawItems.contains { r in print.problems.contains { $0.id == r.problemId } }
-
-        let mapped: [GradingResultItem]
-        if !hasExactReferenceMatch {
-            mapped = rawItems.enumerated().map { idx, it in
-                let mkStr = it.mark ?? "△"
-                let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
-                let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
-                let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
-                let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
-                return GradingResultItem(
-                    problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
-                    detectedQuestion: it.detectedQuestion,
-                    mark: m,
-                    studentAnswerRead: ansRead,
-                    reason: rsn,
-                    isHandwritingIssue: false,
-                    mistakeTag: m == .circle ? nil : tag,
-                    redPenTip: it.redPenTip ?? rsn
-                )
-            }
-        } else {
-            mapped = print.problems.enumerated().map { idx, prob in
-                let matched = rawItems.first(where: { $0.problemId == prob.id })
-                    ?? (idx < rawItems.count ? rawItems[idx] : nil)
-                if let it = matched {
-                    let mkStr = it.mark ?? "△"
-                    let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
-                    let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
-                    let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
-                    let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
-                    return GradingResultItem(
-                        problemId: prob.id,
-                        detectedQuestion: it.detectedQuestion ?? prob.question,
-                        mark: m,
-                        studentAnswerRead: ansRead,
-                        reason: rsn,
-                        isHandwritingIssue: false,
-                        mistakeTag: m == .circle ? nil : tag,
-                        redPenTip: it.redPenTip ?? rsn
-                    )
-                }
-                return GradingResultItem(
-                    problemId: prob.id,
-                    detectedQuestion: prob.question,
-                    mark: .triangle,
-                    studentAnswerRead: "（未記入または判読中）",
-                    reason: "この問題の解答欄が見当たりませんでした。",
-                    isHandwritingIssue: true,
-                    mistakeTag: .careless,
-                    redPenTip: "解答欄を確認しよう"
-                )
-            }
+        let mapped: [GradingResultItem] = rawItems.enumerated().map { idx, it in
+            let mkStr = it.mark ?? "△"
+            let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
+            let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+            let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
+            let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
+            return GradingResultItem(
+                problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
+                detectedQuestion: it.detectedQuestion,
+                mark: m,
+                studentAnswerRead: ansRead,
+                reason: rsn,
+                isHandwritingIssue: false,
+                mistakeTag: m == .circle ? nil : tag,
+                redPenTip: it.redPenTip ?? rsn
+            )
         }
 
         let pins = mapped.filter { $0.mark != .circle }.prefix(3).enumerated().map { idx, r in
