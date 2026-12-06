@@ -157,7 +157,11 @@ struct UserAccount: Codable, Identifiable, Equatable {
 
     var hasActivePro: Bool {
         guard isPro else { return false }
-        if billingCycle == .pass7d, let exp = planExpiresAt {
+        if billingCycle == .pass7d {
+            guard let exp = planExpiresAt else { return false }
+            return Date() < exp
+        }
+        if let exp = planExpiresAt {
             return Date() < exp
         }
         return true

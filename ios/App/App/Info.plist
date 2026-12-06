@@ -48,5 +48,7 @@
 	<string>プリントや学校ノートを撮影して赤ペンAI採点・授業連動を行うためにカメラを使用します。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>プリントや学校ノートの写真を選択して読み込むためにフォトライブラリを使用します。</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
