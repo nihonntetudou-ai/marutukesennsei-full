@@ -15,6 +15,7 @@ import {
   Download,
   Headphones,
   Share2,
+  BookOpen,
 } from 'lucide-react';
 import {
   createSchoolNote,
@@ -31,6 +32,7 @@ import {
 } from './api';
 import { AppState, DailyPrint, MarkStatus, ProblemItem, StudySettings, Subject } from './types';
 import { WeeklyPrintsTab } from './components/WeeklyPrintsTab';
+import { BookshelfTab } from './components/BookshelfTab';
 import { GradingModal } from './components/GradingModal';
 import { WrongBookTab } from './components/WrongBookTab';
 import { MonthlyReportTab } from './components/MonthlyReportTab';
@@ -45,7 +47,7 @@ import { DownloadLandingSite } from './components/DownloadLandingSite';
 import { detectAppEnvironment, FREE_DEMO_MODE, getEffectiveAccess } from './plans';
 import { getInitialLocalState } from './localEngine';
 
-type TabKey = 'prints' | 'understanding' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
+type TabKey = 'prints' | 'bookshelf' | 'understanding' | 'wrong' | 'report' | 'advice' | 'notes' | 'settings';
 
 export function App() {
   // ローカルキャッシュから0秒で即時描画し、バックグラウンドでサーバー同期
@@ -53,7 +55,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     if (typeof window === 'undefined') return 'prints';
     const tab = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
-    const valid: TabKey[] = ['prints', 'understanding', 'wrong', 'report', 'advice', 'notes', 'settings'];
+    const valid: TabKey[] = ['prints', 'bookshelf', 'understanding', 'wrong', 'report', 'advice', 'notes', 'settings'];
     return tab && valid.includes(tab) ? tab : 'prints';
   });
   const [gradingTarget, setGradingTarget] = useState<DailyPrint | null>(() => {
@@ -321,6 +323,7 @@ export function App() {
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'prints', label: '毎日プリント', icon: <FileText className="w-4 h-4" /> },
+    { key: 'bookshelf', label: 'ドリル本棚', icon: <BookOpen className="w-4 h-4" /> },
     { key: 'understanding', label: '理解度テスト', icon: <ClipboardCheck className="w-4 h-4" /> },
     {
       key: 'wrong',
@@ -702,6 +705,10 @@ export function App() {
             onMarkPrinted={handleMarkPrinted}
             onOpenGrading={(p) => setGradingTarget(p)}
           />
+        )}
+
+        {activeTab === 'bookshelf' && (
+          <BookshelfTab grade={state.settings.grade} onNotify={showToast} />
         )}
 
         {activeTab === 'understanding' && (

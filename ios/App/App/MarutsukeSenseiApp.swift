@@ -13,6 +13,10 @@ struct MarutsukeSenseiApp: App {
                         PrintsTabView(selectedTab: $selectedTab)
                     }
 
+                    Tab("本棚", systemImage: "books.vertical.fill", value: 5) {
+                        BookshelfTabView()
+                    }
+
                     Tab("まちがい集", systemImage: "arrow.counterclockwise.circle.fill", value: 1) {
                         WrongBookTabView()
                     }

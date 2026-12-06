@@ -17,7 +17,7 @@ interface SettingsTabProps {
   onTestReminder: () => void;
 }
 
-const GRADES: GradeLevel[] = ['小4', '小5', '小6', '中1', '中2', '中3'];
+const GRADES: GradeLevel[] = ['小1', '小2', '小3', '小4', '小5', '小6', '中1', '中2', '中3'];
 const DIFFICULTIES: Difficulty[] = ['基礎', '標準', '応用'];
 const ALL_SUBJECTS: Subject[] = ['国語', '算数・数学', '英語', '理科', '社会'];
 const PAPER_SIZES: { value: PaperSize; label: string; desc: string }[] = [

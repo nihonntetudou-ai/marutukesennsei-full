@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 
 enum GradeLevel: String, Codable, CaseIterable, Identifiable {
+    case e1 = "小1"
+    case e2 = "小2"
+    case e3 = "小3"
     case e4 = "小4"
     case e5 = "小5"
     case e6 = "小6"
@@ -9,7 +12,8 @@ enum GradeLevel: String, Codable, CaseIterable, Identifiable {
     case j2 = "中2"
     case j3 = "中3"
     var id: String { rawValue }
-    var isElementary: Bool { self == .e4 || self == .e5 || self == .e6 }
+    var isElementary: Bool { self == .e1 || self == .e2 || self == .e3 || self == .e4 || self == .e5 || self == .e6 }
+    var isLowerElementary: Bool { self == .e1 || self == .e2 }
 }
 
 enum Difficulty: String, Codable, CaseIterable, Identifiable {

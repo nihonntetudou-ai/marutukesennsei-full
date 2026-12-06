@@ -27,6 +27,139 @@ export const AKITA_EXAM_TENDENCIES = {
 };
 
 export const PROBLEM_BANK = [
+  // ================= 小1 =================
+  {
+    id: 'e1-kokugo-1',
+    subject: '国語',
+    grade: '小1',
+    difficulty: '基礎',
+    unit: 'ひらがな・ことばあつめ',
+    akitaTag: '小1こくご・やさしい読み書き',
+    question: 'つぎの（ ）にはいる ひらがなを 1もじ かきましょう。\n1) あさ、おひさまが （ ）かるい。\n2) いぬが ワンワンと （ ）く。',
+    hint: '「あかるい」「なく」になるように かんがえてみよう。',
+    answer: '1) あ ／ 2) な',
+    explanation: 'ひらがな1もじずつ、ていねいに とめ・はねを いしきして かくと きれいです。',
+    estimatedMinutes: 3,
+  },
+  {
+    id: 'e1-math-1',
+    subject: '算数・数学',
+    grade: '小1',
+    difficulty: '基礎',
+    unit: '10までの たしざん・ひきざん',
+    akitaTag: '小1さんすう・かずの基礎',
+    question: 'つぎの けいさんを しましょう。\n1) 4 + 3 = \n2) 9 - 5 = ',
+    hint: 'ゆびや ブロックで かぞえても いいよ！',
+    answer: '1) 7 ／ 2) 4',
+    explanation: 'あわせて いくつ（たしざん）、のこりは いくつ（ひきざん）を しっかり おぼえよう！',
+    estimatedMinutes: 3,
+  },
+  {
+    id: 'e1-math-2',
+    subject: '算数・数学',
+    grade: '小1',
+    difficulty: '標準',
+    unit: 'くりあがりの たしざん',
+    akitaTag: '小1さんすう・10のまとまり',
+    question: 'りんごが 8こ あります。みかんを 5こ もらいました。あわせて なんこに なりますか。\nしき：8 + 5 =',
+    hint: '8に 2を たして 10の まとまりを つくろう。',
+    answer: '13こ',
+    explanation: '5を 2と 3に わけて、8 + 2 = 10、10 + 3 = 13 に なります。',
+    estimatedMinutes: 4,
+  },
+  // ================= 小2 =================
+  {
+    id: 'e2-kokugo-1',
+    subject: '国語',
+    grade: '小2',
+    difficulty: '基礎',
+    unit: 'かん字と カタカナ',
+    akitaTag: '小2こくご・きほんのかん字',
+    question: '（ ）の ひらがなを かん字に なおしましょう。\n1) （やま）に のぼる。\n2) そらが （あおい）。',
+    hint: '小1・小2で ならう きほんの かん字だよ。',
+    answer: '1) 山 ／ 2) 青い',
+    explanation: 'かん字は かく じゅんばん（ひつじゅん）に きをつけて かきましょう。',
+    estimatedMinutes: 3,
+  },
+  {
+    id: 'e2-math-1',
+    subject: '算数・数学',
+    grade: '小2',
+    difficulty: '基礎',
+    unit: 'かけ算（九九）',
+    akitaTag: '小2さんすう・九九マスター',
+    question: 'つぎの かけ算を こたえましょう。\n1) 3 × 4 = \n2) 7 × 6 = ',
+    hint: '「さんし」「しちろく」のリズムで おもいだそう！',
+    answer: '1) 12 ／ 2) 42',
+    explanation: '九九は これからずっと つかう 大じな きそです。毎日声に出して れんしゅうしよう！',
+    estimatedMinutes: 4,
+  },
+  {
+    id: 'e2-math-2',
+    subject: '算数・数学',
+    grade: '小2',
+    difficulty: '標準',
+    unit: '時こくと 時間',
+    akitaTag: '小2さんすう・とけいの見方',
+    question: '午前 9時20分から 40分 たつと、なん時なん分に なりますか。',
+    hint: '60分で 1時間 くりあがるよ。',
+    answer: '午前10時0分（10時）',
+    explanation: '20分 + 40分 = 60分 = 1時間 なので、9時が 10時に なります。',
+    estimatedMinutes: 4,
+  },
+  // ================= 小3 =================
+  {
+    id: 'e3-kokugo-1',
+    subject: '国語',
+    grade: '小3',
+    difficulty: '基礎',
+    unit: 'ローマ字・へんやつくり',
+    akitaTag: '小3国語・漢字の組み立て',
+    question: '次の漢字の「へん（左側）」の名前を答えましょう。\n1) 海　2) 語',
+    hint: 'さんずい、ごんべん などを思い出そう。',
+    answer: '1) さんずい ／ 2) ごんべん',
+    explanation: '漢字は「へん」と「つくり」で意味がわかると覚えやすくなります。',
+    estimatedMinutes: 4,
+  },
+  {
+    id: 'e3-math-1',
+    subject: '算数・数学',
+    grade: '小3',
+    difficulty: '基礎',
+    unit: 'あまりのある わり算',
+    akitaTag: '小3算数・わり算の土台',
+    question: '次のわり算の 答えと あまりを もとめましょう。\n1) 17 ÷ 5 = \n2) 29 ÷ 4 = ',
+    hint: 'わる数より あまりは 小さくなるよ。',
+    answer: '1) 3 あまり 2 ／ 2) 7 あまり 1',
+    explanation: '5×3=15、17-15=2。たしかめ算（5×3+2=17）で確認しよう！',
+    estimatedMinutes: 4,
+  },
+  {
+    id: 'e3-science-1',
+    subject: '理科',
+    grade: '小3',
+    difficulty: '基礎',
+    unit: 'こん虫と 植物の育ち方',
+    akitaTag: '小3理科・観察の基本',
+    question: 'モンシロチョウなどの「こん虫」の体は、あたま・（ ア ）・はら の3つに わかれ、あしは 全部で（ イ ）本 あります。ア・イに 当てはまるものを 答えましょう。',
+    hint: 'カブトムシやバッタを思い出してみよう。',
+    answer: 'ア：むね ／ イ：6',
+    explanation: 'こん虫のあしは すべて「むね」から6本生えています（クモは8本なのでこん虫ではありません）。',
+    estimatedMinutes: 4,
+  },
+  {
+    id: 'e3-social-1',
+    subject: '社会',
+    grade: '小3',
+    difficulty: '基礎',
+    unit: 'まちの様子と 地図記号',
+    akitaTag: '小3社会・身近な地域',
+    question: '地図記号で「〒」は 何を表していますか。また「文」は何を表していますか。',
+    hint: '毎日使う身近な建物だよ。',
+    answer: '〒：郵便局 ／ 文：小・中学校',
+    explanation: '地図記号を覚えると、自分の住むまちの様子がひと目でわかるようになります。',
+    estimatedMinutes: 3,
+  },
   // ================= 小4 =================
   {
     id: 'e4-kokugo-1',
@@ -546,14 +679,14 @@ export function buildWeeklyProblems({
   wrongBank = [],
 }) {
   const activeSubjects = subjects.filter((s) => {
-    if (s === '英語' && ['小4', '小5', '小6'].includes(grade) && !includeElementaryEnglish) {
+    if (s === '英語' && ['小1', '小2', '小3', '小4', '小5', '小6'].includes(grade) && !includeElementaryEnglish) {
       return false;
     }
     return true;
   });
 
   // 対象学年の問題を優先しつつ、足りなければ隣接学年・難易度から補充
-  const gradeOrder = ['小4', '小5', '小6', '中1', '中2', '中3'];
+  const gradeOrder = ['小1', '小2', '小3', '小4', '小5', '小6', '中1', '中2', '中3'];
   const currentIdx = gradeOrder.indexOf(grade);
 
   const candidatePool = PROBLEM_BANK.filter((p) => activeSubjects.includes(p.subject)).sort((a, b) => {

@@ -1101,7 +1101,7 @@ final class AppStore: ObservableObject {
                     if mode == 0 {
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
-                            unit: grade == .e4 ? "かけ算・わり算の筆算" : "小数・分数の計算",
+                            unit: grade == .e1 ? "たしざん・ひきざん" : grade == .e2 ? "かけ算（九九）" : grade == .e3 ? "わり算と大きな数" : grade == .e4 ? "かけ算・わり算の筆算" : "小数・分数の計算",
                             akitaTag: "秋田県入試・大問1計算基盤",
                             question: "次の計算をしなさい（途中式も書くこと）。\n\(a) × \(b)",
                             hint: "位をたてにそろえて計算しよう。",

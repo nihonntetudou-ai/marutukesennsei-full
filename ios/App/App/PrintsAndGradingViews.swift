@@ -1459,3 +1459,530 @@ struct UnderstandingTestSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.1), lineWidth: 1))
     }
 }
+
+// MARK: - 公式ドリル本棚タブ（小1〜中3対応・学年別デザイン・教科テーマカラー・AI消費0%採点）
+
+private struct NativeDrillQuestion: Identifiable {
+    let id: String
+    let question: String
+    let answer: String
+    let accepted: [String]
+    let hint: String
+    let explanation: String
+}
+
+private struct NativeDrillBook: Identifiable {
+    let id: String
+    let subject: Subject
+    let grades: [GradeLevel]
+    let order: Int
+    let title: String
+    let hiraganaTitle: String
+    let subtitle: String
+    let hiraganaSubtitle: String
+    let questions: [NativeDrillQuestion]
+}
+
+private let NATIVE_DRILL_BOOKS: [NativeDrillBook] = [
+    NativeDrillBook(
+        id: "ios-e12-math-1",
+        subject: .math,
+        grades: [.e1, .e2],
+        order: 1,
+        title: "たしざん・ひきざん ドリル",
+        hiraganaTitle: "たしざん・ひきざん",
+        subtitle: "10のまとまりと くりあがり",
+        hiraganaSubtitle: "10のまとまりを つくろう",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "7 + 5 = ？", answer: "12", accepted: ["12"], hint: "7に 3を たすと 10に なるよ！", explanation: "7+3=10、10+2=12 だよ。"),
+            NativeDrillQuestion(id: "q2", question: "14 - 6 = ？", answer: "8", accepted: ["8"], hint: "10から 6を ひいてみよう。", explanation: "10-6=4、4+4=8 に なるよ。"),
+            NativeDrillQuestion(id: "q3", question: "りんごが 9こ。4こ たべると のこりは なんこ？", answer: "5", accepted: ["5", "5こ"], hint: "ひきざんで もとめよう。", explanation: "9 - 4 = 5こ です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e12-math-2",
+        subject: .math,
+        grades: [.e1, .e2],
+        order: 2,
+        title: "九九と とけい ドリル",
+        hiraganaTitle: "九九と とけい",
+        subtitle: "かけざん九九の きほん",
+        hiraganaSubtitle: "リズムで おぼえる 九九",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "4 × 6 = ？", answer: "24", accepted: ["24"], hint: "「しろく」の 九九だよ！", explanation: "4 × 6 = 24 です。"),
+            NativeDrillQuestion(id: "q2", question: "8 × 7 = ？", answer: "56", accepted: ["56"], hint: "「はちしち」を おもいだそう。", explanation: "8 × 7 = 56 です。"),
+            NativeDrillQuestion(id: "q3", question: "1時間は なん分ですか？（数字のみ）", answer: "60", accepted: ["60", "60分"], hint: "ながい はりが 1しゅう する時間だよ。", explanation: "1時間 = 60分 です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e12-kokugo-1",
+        subject: .japanese,
+        grades: [.e1, .e2],
+        order: 1,
+        title: "ひらがな・ことばの きほん",
+        hiraganaTitle: "ことばの きほん",
+        subtitle: "はんたいことばと かん字",
+        hiraganaSubtitle: "たのしい ことばあそび",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "「おおきい」の はんたいは？", answer: "ちいさい", accepted: ["ちいさい", "小さい"], hint: "「ち」から はじまるよ。", explanation: "「おおきい」↔「ちいさい」です。"),
+            NativeDrillQuestion(id: "q2", question: "「あつい」の はんたいは？", answer: "さむい", accepted: ["さむい", "寒い", "つめたい", "冷たい"], hint: "ふゆに かんじる ことばだよ。", explanation: "「さむい」「つめたい」が 正解です。"),
+            NativeDrillQuestion(id: "q3", question: "「やま」を かん字で かくと？", answer: "山", accepted: ["山"], hint: "3かいて かく かん字だよ。", explanation: "「山」です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e36-math-1",
+        subject: .math,
+        grades: [.e3, .e4, .e5, .e6],
+        order: 1,
+        title: "わり算・小数・割合マスター",
+        hiraganaTitle: "わり算と小数",
+        subtitle: "計算のきまりと割合・速さ",
+        hiraganaSubtitle: "計算のきまり",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "96 ÷ 4 = ？", answer: "24", accepted: ["24"], hint: "80と16に分けて考えよう。", explanation: "80÷4=20、16÷4=4 なので 24 です。"),
+            NativeDrillQuestion(id: "q2", question: "1.5 × 4 = ？", answer: "6", accepted: ["6", "6.0"], hint: "15 × 4 = 60 から小数点を戻そう。", explanation: "1.5 × 4 = 6 です。"),
+            NativeDrillQuestion(id: "q3", question: "1,000円の 20%引きは いくら？（数字のみ）", answer: "800", accepted: ["800", "800円"], hint: "1000 × 0.8 を計算しよう。", explanation: "800円 です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e36-kokugo-1",
+        subject: .japanese,
+        grades: [.e3, .e4, .e5, .e6],
+        order: 1,
+        title: "漢字・主語述語・ことわざ",
+        hiraganaTitle: "漢字とことわざ",
+        subtitle: "読解と語彙の土台づくり",
+        hiraganaSubtitle: "ことばのルール",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "「犬も歩けば（　）に当たる」の（　）は？", answer: "棒", accepted: ["棒", "ぼう"], hint: "「ぼう」だよ。", explanation: "「犬も歩けば棒に当たる」です。"),
+            NativeDrillQuestion(id: "q2", question: "「妹が学校へ走る。」の述語はどれ？", answer: "走る", accepted: ["走る", "はしる"], hint: "「どうする」を表す言葉だよ。", explanation: "述語は「走る」です。"),
+            NativeDrillQuestion(id: "q3", question: "「きょうりょく（力を合わせる）」を漢字2字で？", answer: "協力", accepted: ["協力"], hint: "「協」と「力」の組み合わせ。", explanation: "「協力」です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e36-science-1",
+        subject: .science,
+        grades: [.e3, .e4, .e5, .e6],
+        order: 1,
+        title: "植物・気体・てこのはたらき",
+        hiraganaTitle: "植物と実験",
+        subtitle: "観察と実験のポイント整理",
+        hiraganaSubtitle: "理科の基本",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "日光を受けて葉でデンプンを作るはたらきは？", answer: "光合成", accepted: ["光合成"], hint: "光を使って「合成」するよ。", explanation: "「光合成」です。"),
+            NativeDrillQuestion(id: "q2", question: "ものを燃やすはたらきがある気体は？", answer: "酸素", accepted: ["酸素", "さんそ"], hint: "空気中に約21%ある気体だよ。", explanation: "「酸素」です。"),
+            NativeDrillQuestion(id: "q3", question: "てこがつり合うとき、左右の「距離 × 重さ」はどうなる？（漢字2字）", answer: "同じ", accepted: ["同じ", "等しい"], hint: "左と右を比べてみよう。", explanation: "「同じ」になります。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e36-social-1",
+        subject: .social,
+        grades: [.e3, .e4, .e5, .e6],
+        order: 1,
+        title: "日本の地理・都道府県・歴史",
+        hiraganaTitle: "地図と日本",
+        subtitle: "都道府県と歴史・憲法",
+        hiraganaSubtitle: "日本のこと",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "日本で一番面積が大きい都道府県は？", answer: "北海道", accepted: ["北海道"], hint: "一番北にある島だよ。", explanation: "北海道です。"),
+            NativeDrillQuestion(id: "q2", question: "日本国憲法の三大原則は国民主権・基本的人権の尊重と何？", answer: "平和主義", accepted: ["平和主義"], hint: "戦争をしない考えだよ。", explanation: "「平和主義」です。"),
+            NativeDrillQuestion(id: "q3", question: "江戸幕府を開いた人物は誰？", answer: "徳川家康", accepted: ["徳川家康"], hint: "1603年に将軍になったよ。", explanation: "徳川家康です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-e36-english-1",
+        subject: .english,
+        grades: [.e3, .e4, .e5, .e6],
+        order: 1,
+        title: "小学生の楽しい英語表現",
+        hiraganaTitle: "えいごであそぼう",
+        subtitle: "あいさつ・曜日・すきなもの",
+        hiraganaSubtitle: "あいさつとたんご",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "「私はサッカーが好きです」→ I ( ) soccer.", answer: "like", accepted: ["like"], hint: "「〜が好き」を表す動詞だよ。", explanation: "I like soccer. です。"),
+            NativeDrillQuestion(id: "q2", question: "「日曜日」を英語で書くと？", answer: "Sunday", accepted: ["Sunday", "sunday"], hint: "Sun ＋ day だよ。", explanation: "Sunday です。"),
+            NativeDrillQuestion(id: "q3", question: "「おはようございます」→ Good ( ).", answer: "morning", accepted: ["morning", "Morning"], hint: "「朝」を表す単語だよ。", explanation: "Good morning. です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-j13-math-1",
+        subject: .math,
+        grades: [.j1, .j2, .j3],
+        order: 1,
+        title: "正負の数・文字式・方程式",
+        hiraganaTitle: "中学数学",
+        subtitle: "中学数学の計算＆移項の完全攻略",
+        hiraganaSubtitle: "計算攻略",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "(-3) × (-4) + 2 = ？", answer: "14", accepted: ["14"], hint: "マイナス×マイナスはプラス！", explanation: "12 + 2 = 14 です。"),
+            NativeDrillQuestion(id: "q2", question: "方程式 3x - 5 = 10 の解 x = ？", answer: "5", accepted: ["5", "x=5"], hint: "-5を移項すると+5になるよ。", explanation: "3x = 15 より x = 5 です。"),
+            NativeDrillQuestion(id: "q3", question: "(x+3)(x-3) を展開すると x² - ( ) になる。（ ）は？", answer: "9", accepted: ["9"], hint: "和と差の積 (a+b)(a-b) = a² - b²。", explanation: "x² - 9 です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-j13-english-1",
+        subject: .english,
+        grades: [.j1, .j2, .j3],
+        order: 1,
+        title: "中学英語 文法＆定期テスト対策",
+        hiraganaTitle: "中学英語",
+        subtitle: "過去形・不定詞・受動態",
+        hiraganaSubtitle: "英文法",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "He ( ) tennis yesterday.（昨日テニスをした）", answer: "played", accepted: ["played"], hint: "yesterday があるから過去形！", explanation: "played です。"),
+            NativeDrillQuestion(id: "q2", question: "I am ( ) to visit the library tomorrow.", answer: "going", accepted: ["going"], hint: "be going to ＋ 動詞の原形。", explanation: "going です。"),
+            NativeDrillQuestion(id: "q3", question: "This book was ( ) by him.（writeの過去分詞）", answer: "written", accepted: ["written"], hint: "write - wrote - written。", explanation: "written です。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-j13-kokugo-1",
+        subject: .japanese,
+        grades: [.j1, .j2, .j3],
+        order: 1,
+        title: "中学国語 文法・古文・漢字",
+        hiraganaTitle: "中学国語",
+        subtitle: "定期テスト＆入試頻出ポイント",
+        hiraganaSubtitle: "古文と文法",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "古文の「いと」を現代語にすると？", answer: "とても", accepted: ["とても", "たいへん"], hint: "「いとをかし」＝とても趣がある。", explanation: "「とても」です。"),
+            NativeDrillQuestion(id: "q2", question: "言い切りの形がウ段で終わり、活用がある品詞は？", answer: "動詞", accepted: ["動詞"], hint: "「走る・書く」などの品詞。", explanation: "「動詞」です。"),
+            NativeDrillQuestion(id: "q3", question: "「矛盾」とは前後のつじつまが（合う / 合わない）こと？", answer: "合わない", accepted: ["合わない"], hint: "どんな盾も通す矛と防ぐ盾の話。", explanation: "「合わない」ことです。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-j13-science-1",
+        subject: .science,
+        grades: [.j1, .j2, .j3],
+        order: 1,
+        title: "中学理科 電気・化学・イオン",
+        hiraganaTitle: "中学理科",
+        subtitle: "オームの法則・電気分解・イオン",
+        hiraganaSubtitle: "理科計算",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "電圧 6V、抵抗 3Ω のとき電流は何A？（数字のみ）", answer: "2", accepted: ["2", "2A"], hint: "電流 ＝ 電圧 ÷ 抵抗。", explanation: "6 ÷ 3 = 2A です。"),
+            NativeDrillQuestion(id: "q2", question: "水の電気分解で陽極（＋極）に発生する気体は？", answer: "酸素", accepted: ["酸素"], hint: "陰極に水素、陽極に…？", explanation: "「酸素」です。"),
+            NativeDrillQuestion(id: "q3", question: "酸性の水溶液に共通して含まれるイオンは「（　）イオン」？", answer: "水素", accepted: ["水素", "H+"], hint: "H⁺ で表されるよ。", explanation: "「水素」イオンです。")
+        ]
+    ),
+    NativeDrillBook(
+        id: "ios-j13-social-1",
+        subject: .social,
+        grades: [.j1, .j2, .j3],
+        order: 1,
+        title: "中学社会 地理・歴史・公民",
+        hiraganaTitle: "中学社会",
+        subtitle: "重要年代・条約・三権分立",
+        hiraganaSubtitle: "歴史と公民",
+        questions: [
+            NativeDrillQuestion(id: "q1", question: "源頼朝が開いた幕府は「（　）幕府」？", answer: "鎌倉", accepted: ["鎌倉", "かまくら"], hint: "神奈川県の地名だよ。", explanation: "「鎌倉」幕府です。"),
+            NativeDrillQuestion(id: "q2", question: "三権分立で法律を作る「国権の最高機関」は？", answer: "国会", accepted: ["国会"], hint: "衆議院と参議院からなるよ。", explanation: "「国会」です。"),
+            NativeDrillQuestion(id: "q3", question: "1854年にアメリカと結んだ開港の条約は「日米（　）条約」？", answer: "和親", accepted: ["和親"], hint: "ペリーが再来航して結んだよ。", explanation: "日米「和親」条約です。")
+        ]
+    )
+]
+
+struct BookshelfTabView: View {
+    @EnvironmentObject var store: AppStore
+
+    @State private var subjectFilter: Subject? = nil
+    @State private var selectedTextbook: [String: String] = (UserDefaults.standard.dictionary(forKey: "marutsuke_ios_textbooks") as? [String: String]) ?? [:]
+    @State private var clearedIds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "marutsuke_ios_cleared_drills") ?? [])
+    @State private var activeBook: NativeDrillBook? = nil
+    @State private var userAnswers: [String: String] = [:]
+    @State private var openHints: Set<String> = []
+    @State private var results: [String: Bool]? = nil
+
+    private var booksForGrade: [NativeDrillBook] {
+        NATIVE_DRILL_BOOKS
+            .filter { $0.grades.contains(store.settings.grade) }
+            .filter { subjectFilter == nil || $0.subject == subjectFilter }
+            .sorted { $0.order < $1.order }
+    }
+
+    private func themeColors(for subject: Subject, soft: Bool) -> [Color] {
+        switch subject {
+        case .math:
+            return soft ? [Color(red: 0.45, green: 0.72, blue: 0.98), Color(red: 0.25, green: 0.52, blue: 0.92)] : [Color.blue, Color.indigo]
+        case .japanese:
+            return soft ? [Color(red: 0.98, green: 0.56, blue: 0.64), Color(red: 0.92, green: 0.36, blue: 0.46)] : [Color.redPen, Color.pink]
+        case .english:
+            return soft ? [Color(red: 0.68, green: 0.52, blue: 0.96), Color(red: 0.48, green: 0.38, blue: 0.88)] : [Color.purple, Color.indigo]
+        case .science:
+            return soft ? [Color(red: 0.42, green: 0.82, blue: 0.64), Color(red: 0.16, green: 0.64, blue: 0.46)] : [Color.green, Color.teal]
+        case .social:
+            return soft ? [Color(red: 0.98, green: 0.74, blue: 0.38), Color(red: 0.92, green: 0.54, blue: 0.16)] : [Color.orange, Color.brown]
+        }
+    }
+
+    private func publishers(for subject: Subject) -> [String] {
+        switch subject {
+        case .math: return ["東京書籍", "啓林館", "学校図書", "教育出版"]
+        case .japanese: return ["光村図書", "東京書籍", "教育出版"]
+        case .english: return ["東京書籍", "開隆堂", "三省堂"]
+        case .science: return ["東京書籍", "啓林館", "大日本図書"]
+        case .social: return ["東京書籍", "帝国書院", "教育出版"]
+        }
+    }
+
+    private func normalize(_ s: String) -> String {
+        let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
+        return half.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "")
+            .lowercased()
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NotebookBackdropView()
+
+                ScrollView {
+                    VStack(spacing: 14) {
+                        let isLower = store.settings.grade.isLowerElementary
+                        let clearedCount = booksForGrade.filter { clearedIds.contains($0.id) }.count
+
+                        // ヘッダーカード
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(isLower ? "\(store.settings.grade.rawValue) の 公式ドリル ほんだな" : "\(store.settings.grade.rawValue) 教科書対応 公式ドリル本棚")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(Color.redPen)
+                                    Text(isLower ? "シールを あつめよう！" : "AI消費0%・クリアでシール獲得")
+                                        .font(.headline.bold())
+                                }
+                                Spacer()
+                                VStack(spacing: 2) {
+                                    Text(isLower ? "シール" : "クリア")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    Text("\(clearedCount)/\(booksForGrade.count)")
+                                        .font(.subheadline.weight(.black))
+                                        .foregroundStyle(Color.redPen)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.redPen.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                            }
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        subjectFilter = nil
+                                    } label: {
+                                        Text(isLower ? "ぜんぶ" : "全教科")
+                                            .font(.caption.bold())
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(subjectFilter == nil ? Color.redPen : Color.white, in: Capsule())
+                                            .foregroundStyle(subjectFilter == nil ? .white : .primary)
+                                    }
+                                    ForEach(Subject.allCases) { s in
+                                        Button {
+                                            subjectFilter = s
+                                        } label: {
+                                            Text(s.rawValue)
+                                                .font(.caption.bold())
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(subjectFilter == s ? Color.black : Color.white, in: Capsule())
+                                                .foregroundStyle(subjectFilter == s ? .white : .primary)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if let s = subjectFilter {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        Text("教科書:")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.secondary)
+                                        let cur = selectedTextbook[s.rawValue] ?? publishers(for: s)[0]
+                                        ForEach(publishers(for: s), id: \.self) { pub in
+                                            Button {
+                                                selectedTextbook[s.rawValue] = pub
+                                                UserDefaults.standard.set(selectedTextbook, forKey: "marutsuke_ios_textbooks")
+                                            } label: {
+                                                Text(pub)
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 4)
+                                                    .background(cur == pub ? Color.redPen.opacity(0.14) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+                                                    .foregroundStyle(cur == pub ? Color.redPen : .primary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .officialGlassCard(cornerRadius: 18)
+
+                        // 本棚グリッド
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
+                            ForEach(booksForGrade) { book in
+                                let colors = themeColors(for: book.subject, soft: isLower)
+                                let isCleared = clearedIds.contains(book.id)
+                                let pub = selectedTextbook[book.subject.rawValue] ?? publishers(for: book.subject)[0]
+
+                                Button {
+                                    userAnswers = [:]
+                                    openHints = []
+                                    results = nil
+                                    activeBook = book
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        ZStack(alignment: .bottomTrailing) {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(book.subject.rawValue)
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 3)
+                                                    .background(Color.white.opacity(0.24), in: Capsule())
+                                                Spacer()
+                                                Text("\(pub) 単元\(book.order)")
+                                                    .font(.caption2)
+                                                    .opacity(0.85)
+                                                Text(isLower ? book.hiraganaTitle : book.title)
+                                                    .font(.subheadline.weight(.black))
+                                                    .multilineTextAlignment(.leading)
+                                                    .lineLimit(2)
+                                            }
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+                                            .padding(12)
+                                            .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+
+                                            if isCleared {
+                                                Text("よくでき\nました!")
+                                                    .font(.system(size: 9, weight: .black))
+                                                    .multilineTextAlignment(.center)
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 48, height: 48)
+                                                    .background(Color.redPen, in: Circle())
+                                                    .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                                                    .rotationEffect(.degrees(-10))
+                                                    .padding(8)
+                                            }
+                                        }
+
+                                        HStack {
+                                            Text(isLower ? book.hiraganaSubtitle : book.subtitle)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(isCleared ? "済" : "0%")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(Color.redPen)
+                                        }
+                                        .padding(10)
+                                        .background(Color.white)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("ドリル本棚")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $activeBook) { book in
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Label("AI消費 0%（オフライン採点）", systemImage: "bolt.slash.fill")
+                                .font(.caption.bold())
+                                .foregroundStyle(.green)
+
+                            ForEach(Array(book.questions.enumerated()), id: \.element.id) { idx, q in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .top) {
+                                        Text("Q\(idx + 1). \(q.question)")
+                                            .font(.subheadline.bold())
+                                        Spacer()
+                                        if let res = results, let ok = res[q.id] {
+                                            Text(ok ? "○" : "×")
+                                                .font(.title3.weight(.black))
+                                                .foregroundStyle(ok ? Color.redPen : .secondary)
+                                        }
+                                    }
+
+                                    TextField("こたえを入力", text: Binding(
+                                        get: { userAnswers[q.id] ?? "" },
+                                        set: { userAnswers[q.id] = $0 }
+                                    ))
+                                    .textFieldStyle(.roundedBorder)
+
+                                    Button(openHints.contains(q.id) ? "ヒントをかくす" : "ヒントを見る") {
+                                        if openHints.contains(q.id) { openHints.remove(q.id) }
+                                        else { openHints.insert(q.id) }
+                                    }
+                                    .font(.caption2.bold())
+
+                                    if openHints.contains(q.id) {
+                                        Text("💡 \(q.hint)")
+                                            .font(.caption)
+                                            .padding(8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Color.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                                    }
+
+                                    if results != nil {
+                                        Text("【正解】\(q.answer) — \(q.explanation)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(12)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                            }
+
+                            Button {
+                                var map: [String: Bool] = [:]
+                                var okCount = 0
+                                for q in book.questions {
+                                    let u = normalize(userAnswers[q.id] ?? "")
+                                    let valid = ([q.answer] + q.accepted).map(normalize)
+                                    let ok = !u.isEmpty && valid.contains(u)
+                                    map[q.id] = ok
+                                    if ok { okCount += 1 }
+                                }
+                                results = map
+                                if okCount >= Int(ceil(Double(book.questions.count) * 0.66)) {
+                                    clearedIds.insert(book.id)
+                                    UserDefaults.standard.set(Array(clearedIds), forKey: "marutsuke_ios_cleared_drills")
+                                    store.showToast("クリア！表紙に「よくできました！」シールが押されました！")
+                                } else {
+                                    store.showToast("\(okCount)/\(book.questions.count)問 正解！もう一度チャレンジしよう！")
+                                }
+                            } label: {
+                                Text("丸つけする（AI消費 0%）")
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .navigationTitle(book.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("とじる") { activeBook = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

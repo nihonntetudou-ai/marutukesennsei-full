@@ -86,10 +86,19 @@ export function generateLocalProblems(
         const a = rand(12, 96);
         const b = rand(3, 18);
         if (mode === 0) {
-          unit = grade === '小4' ? 'かけ算とわり算' : grade === '小5' ? '小数と割合' : '比と速さ・分数';
-          question = `次の計算をしなさい。\n${a} × ${b}`;
-          answer = `${a * b}`;
-          hint = '位をそろえて筆算しよう。';
+          if (grade === '小1' || grade === '小2') {
+            const x = rand(3, 19);
+            const y = rand(2, 9);
+            unit = grade === '小1' ? 'たしざんと ひきざん' : 'かけ算（九九）';
+            question = grade === '小1' ? `つぎの けいさんを しましょう。\n${x} + ${y}` : `つぎの かけ算を しましょう。\n${Math.min(9, x % 9 + 1)} × ${y}`;
+            answer = grade === '小1' ? `${x + y}` : `${Math.min(9, x % 9 + 1) * y}`;
+            hint = grade === '小1' ? '10の まとまりを つくって かぞえよう！' : '九九を こえに 出して 思い出そう！';
+          } else {
+            unit = grade === '小3' ? 'わり算と大きな数' : grade === '小4' ? 'かけ算とわり算' : grade === '小5' ? '小数と割合' : '比と速さ・分数';
+            question = `次の計算をしなさい。\n${a} × ${b}`;
+            answer = `${a * b}`;
+            hint = '位をそろえて筆算しよう。';
+          }
         } else if (mode === 1) {
           const pct = pick([10, 20, 25, 30, 40]);
           unit = '割合と百分率';
@@ -255,7 +264,7 @@ export function generateLocalProblems(
 
 export function buildLocalWeek(settings: StudySettings): DailyPrint[] {
   const activeSubjects = settings.subjects.filter((s) => {
-    if (s === '英語' && ['小4', '小5', '小6'].includes(settings.grade) && !settings.includeElementaryEnglish) {
+    if (s === '英語' && ['小1', '小2', '小3', '小4', '小5', '小6'].includes(settings.grade) && !settings.includeElementaryEnglish) {
       return false;
     }
     return true;
