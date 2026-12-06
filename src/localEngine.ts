@@ -380,6 +380,56 @@ function isLocalPro(user: UserAccount): boolean {
   return true;
 }
 
+const LOCAL_HISTORY_PREFIX = 'marutsuke-local-grading-history-';
+
+function loadLocalHistory(uid: string): DailyPrint[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_HISTORY_PREFIX + uid);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function archiveLocalGraded(uid: string, prints: DailyPrint[]) {
+  const graded = (prints || []).filter((p) => p.status === '採点済み' && (p.gradingResults || []).length > 0);
+  if (graded.length === 0) return;
+  const hist = loadLocalHistory(uid);
+  for (const g of graded) {
+    const idx = hist.findIndex((h) => h.id === g.id);
+    if (idx >= 0) hist[idx] = g;
+    else hist.unshift(g);
+  }
+  try {
+    localStorage.setItem(LOCAL_HISTORY_PREFIX + uid, JSON.stringify(hist.slice(0, 300)));
+  } catch {
+    // ignore quota
+  }
+}
+
+function localMonthKey(p: DailyPrint): string {
+  return String(p.gradedAt || p.dateStr || '').slice(0, 7);
+}
+
+function localShiftMonth(monthStr: string, delta: number): string {
+  const [y, m] = monthStr.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function localAccuracy(sheets: DailyPrint[]) {
+  let total = 0;
+  let pts = 0;
+  for (const s of sheets) {
+    for (const r of s.gradingResults || []) {
+      total++;
+      pts += r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0;
+    }
+  }
+  return { total, accuracy: total > 0 ? Number(((pts / total) * 100).toFixed(1)) : 0 };
+}
+
 export const localFallbackApi = {
   register(payload: { username: string; password: string; displayName: string; role: AccountRole }) {
     const store = loadLocalStore();
@@ -481,6 +531,7 @@ export const localFallbackApi = {
       ...ws.settings,
       dailyProblemCount: isLocalPro(store.currentUser) ? ws.settings.dailyProblemCount : Math.min(5, ws.settings.dailyProblemCount),
     };
+    archiveLocalGraded(store.currentUser.id, ws.weeklyPrints);
     ws.weeklyPrints = buildLocalWeek(eff);
     saveLocalStore(store);
     return { source: 'local', weeklyPrints: ws.weeklyPrints };
@@ -631,8 +682,19 @@ export const localFallbackApi = {
   getMonthlyReport(month?: string): { monthly_report: MonthlyReportData } {
     const store = loadLocalStore();
     const ws = store.workspaces[store.currentUser.id];
-    const target = month || new Date().toISOString().slice(0, 7);
-    const graded = ws.weeklyPrints.filter((p) => p.status === '採点済み');
+    const target = /^\d{4}-\d{2}$/.test(month || '') ? (month as string) : new Date().toISOString().slice(0, 7);
+    const uid = store.currentUser.id;
+    archiveLocalGraded(uid, ws.weeklyPrints);
+    const byId = new Map<string, DailyPrint>();
+    for (const p of [...loadLocalHistory(uid), ...ws.weeklyPrints]) {
+      if (p.status === '採点済み' && (p.gradingResults || []).length > 0) byId.set(p.id, p);
+    }
+    const allGraded = Array.from(byId.values());
+    const graded = allGraded
+      .filter((p) => localMonthKey(p) === target)
+      .sort((a, b) => String(a.gradedAt || a.dateStr).localeCompare(String(b.gradedAt || b.dateStr)));
+    const subj: Record<string, { t: number; s: number }> = {};
+    const monthWrong = ws.wrongBank.filter((w) => String(w.createdAt || w.originalDate || '').startsWith(target));
     let total = 0;
     let circle = 0;
     let tri = 0;
@@ -643,27 +705,53 @@ export const localFallbackApi = {
         total++;
         if (r.mark === '○') circle++;
         else if (r.mark === '△') tri++;
+        const prob = (pr.problems || []).find((p) => p.id === r.problemId);
+        const sName = prob?.subject || (r as { detectedSubject?: string }).detectedSubject || '';
+        if (sName) {
+          subj[sName] = subj[sName] || { t: 0, s: 0 };
+          subj[sName].t++;
+          subj[sName].s += r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0;
+        }
       }
     }
     const acc = total > 0 ? Number((((circle + tri * 0.5) / total) * 100).toFixed(1)) : 0;
     const cur = Math.round(acc);
+    const sp = (k: string) => (subj[k] && subj[k].t > 0 ? Math.round((subj[k].s / subj[k].t) * 100) : 0);
+    const monthlyHistory = [5, 4, 3, 2, 1, 0].map((i) => {
+      const mk = localShiftMonth(target, -i);
+      const st = localAccuracy(allGraded.filter((p) => localMonthKey(p) === mk));
+      return { month: mk, label: `${Number(mk.slice(5, 7))}月`, accuracy: st.accuracy, total_questions: st.total };
+    });
+    const prev = monthlyHistory[4];
+    const diffNum = Number((acc - prev.accuracy).toFixed(1));
+    const diffStr =
+      total === 0
+        ? '±0.0%'
+        : prev.total_questions === 0
+        ? '先月データなし'
+        : diffNum > 0
+        ? `+${diffNum}%`
+        : diffNum < 0
+        ? `${diffNum}%`
+        : '±0.0%';
+    const studyDays = new Set(graded.map((g) => g.dateStr)).size;
     return {
       monthly_report: {
         target_month: target,
         teacher_persona: ws.settings.teacherPersona || 'gentle',
         summary: {
-          study_days: graded.length,
+          study_days: studyDays,
           total_questions: total,
           accuracy_rate: acc,
-          diff_from_last_month: total > 0 ? '+4.2%' : '±0.0%',
+          diff_from_last_month: diffStr,
           hanamaru_count: hanamaru,
         },
         subject_scores: {
-          math: cur || 0,
-          english: cur || 0,
-          japanese: cur || 0,
-          science: cur || 0,
-          social: cur || 0,
+          math: sp('算数・数学'),
+          english: sp('英語'),
+          japanese: sp('国語'),
+          science: sp('理科'),
+          social: sp('社会'),
         },
         mistake_breakdown: {
           calculation_error: total > 0 ? 45 : 0,
@@ -675,19 +763,20 @@ export const localFallbackApi = {
           current: cur,
           potential_without_careless: total > 0 ? Math.min(100, cur + 10) : 0,
         },
-        weak_topics: ws.wrongBank.slice(0, 3).map((w) => ({
+        weak_topics: monthWrong.slice(0, 3).map((w) => ({
           subject: w.problem.subject,
           topic: w.problem.unit,
           accuracy: w.mark === '△' ? 65 : 45,
         })),
-        weekly_trend: graded.slice(0, 4).map((g) => ({
-          label: `Day ${g.dayIndex}`,
-          accuracy: cur,
+        weekly_trend: graded.slice(-5).map((g) => ({
+          label: `${Number(String(g.dateStr || '').slice(8, 10)) || g.dayIndex}日`,
+          accuracy: Math.round(localAccuracy([g]).accuracy),
         })),
+        monthly_history: monthlyHistory,
         teacher_comment:
           total === 0
             ? 'まずは1枚プリントを採点してみましょう！（サンプルプレビューボタンで完成イメージも見られます）'
-            : `今月は${graded.length}日取り組めて素晴らしいです！ケアレスミスを減らせばさらに得点が伸びますよ！`,
+            : `今月は${studyDays}日取り組めて素晴らしいです！ケアレスミスを減らせばさらに得点が伸びますよ！`,
       },
     };
   },

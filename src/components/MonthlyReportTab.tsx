@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Printer,
@@ -17,7 +17,56 @@ interface MonthlyReportTabProps {
   settings: StudySettings;
   onGoToReviewPrint: () => void;
   onNotify: (msg: string) => void;
+  refreshKey?: string;
 }
+
+const currentMonthStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const shiftMonthStr = (m: string, delta: number) => {
+  const [y, mo] = m.split('-').map(Number);
+  const d = new Date(y, mo - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const monthHash = (m: string) => m.split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
+
+const buildSamplePreview = (m: string, persona: MonthlyReportData['teacher_persona']): MonthlyReportData => {
+  const h = monthHash(m);
+  const v = (base: number, k: number) => Math.max(30, Math.min(98, base + ((h * k) % 15) - 7));
+  const history = [5, 4, 3, 2, 1, 0].map((i) => {
+    const mk = shiftMonthStr(m, -i);
+    const hh = monthHash(mk);
+    return { month: mk, label: `${Number(mk.slice(5, 7))}月`, accuracy: 62 + (hh % 30), total_questions: 200 + (hh % 160) };
+  });
+  const acc = history[5].accuracy;
+  const diff = Number((acc - history[4].accuracy).toFixed(1));
+  return {
+    ...SAMPLE_PREVIEW,
+    target_month: m,
+    teacher_persona: persona,
+    summary: {
+      ...SAMPLE_PREVIEW.summary,
+      study_days: 12 + (h % 15),
+      total_questions: history[5].total_questions,
+      accuracy_rate: acc,
+      diff_from_last_month: diff > 0 ? `+${diff}%` : diff < 0 ? `${diff}%` : '±0.0%',
+      hanamaru_count: 8 + (h % 14),
+    },
+    subject_scores: {
+      math: v(76, 3),
+      english: v(85, 5),
+      japanese: v(82, 7),
+      science: v(79, 11),
+      social: v(86, 13),
+    },
+    weekly_trend: SAMPLE_PREVIEW.weekly_trend.map((w, i) => ({ ...w, accuracy: v(w.accuracy, i + 2) })),
+    predicted_score: { current: Math.round(acc), potential_without_careless: Math.min(100, Math.round(acc) + 10) },
+    monthly_history: history,
+  };
+};
 
 const PERSONA_NAMES = {
   gentle: '褒めて伸ばす優しい先生',
@@ -107,13 +156,14 @@ const RadarChart: React.FC<{ scores: MonthlyReportData['subject_scores'] }> = ({
         fill="rgba(230, 57, 70, 0.18)"
         stroke="#E63946"
         strokeWidth="2.5"
+        style={{ transition: 'all 0.5s ease' }}
       />
       {axes.map((a, i) => {
         const [px, py] = getPoint(i, a.val);
         const [lx, ly] = getPoint(i, 122);
         return (
           <g key={a.label}>
-            <circle cx={px} cy={py} r="4" fill="#E63946" />
+            <circle cx={px} cy={py} r="4" fill="#E63946" style={{ transition: 'all 0.5s ease' }} />
             <text
               x={lx}
               y={ly}
@@ -169,6 +219,7 @@ const MistakePieChart: React.FC<{ breakdown: MonthlyReportData['mistake_breakdow
                   strokeWidth="20"
                   strokeDasharray={dashArray}
                   strokeDashoffset={dashOffset}
+                  style={{ transition: 'stroke-dasharray 0.5s ease, stroke-dashoffset 0.5s ease' }}
                 />
               );
             })}
@@ -198,28 +249,40 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
   settings,
   onGoToReviewPrint,
   onNotify,
+  refreshKey,
 }) => {
-  const [targetMonth, setTargetMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [targetMonth, setTargetMonth] = useState(currentMonthStr());
   const [report, setReport] = useState<MonthlyReportData | null>(null);
   const [isSamplePreview, setIsSamplePreview] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
 
   const loadReport = async (m: string) => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
     try {
       const res = await fetchMonthlyReport(m);
+      if (reqId !== reqIdRef.current) return; // 古いリクエストの結果は破棄
       setReport(res.monthly_report);
-      setIsSamplePreview(false);
     } catch (e) {
       console.error(e);
+    } finally {
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadReport(targetMonth);
-  }, [targetMonth, settings.teacherPersona]);
+  }, [targetMonth, settings.teacherPersona, refreshKey]);
 
   const activeReport: MonthlyReportData = isSamplePreview
-    ? { ...SAMPLE_PREVIEW, target_month: targetMonth, teacher_persona: settings.teacherPersona }
-    : report || { ...SAMPLE_PREVIEW, target_month: targetMonth };
+    ? buildSamplePreview(targetMonth, settings.teacherPersona)
+    : report && report.target_month === targetMonth
+    ? report
+    : report || buildSamplePreview(targetMonth, settings.teacherPersona);
+  const isCurrentMonth = targetMonth === currentMonthStr();
+  const history = activeReport.monthly_history || [];
+  const historyMax = Math.max(100, ...history.map((h) => h.accuracy));
 
   const handleDownloadImageCard = () => {
     const canvas = document.createElement('canvas');
@@ -373,7 +436,12 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
   };
 
   const handlePrintPdf = () => {
-    document.body.className = 'bg-stone-50 text-stone-800 antialiased paper-a4';
+    document.body.classList.add('paper-a4');
+    const cleanup = () => {
+      document.body.classList.remove('paper-a4');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
     setTimeout(() => window.print(), 100);
   };
 
@@ -391,12 +459,36 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="month"
-            value={targetMonth}
-            onChange={(e) => setTargetMonth(e.target.value)}
-            className="rounded-xl border border-stone-300 px-3 py-2 text-sm font-semibold bg-white"
-          />
+          <div className="inline-flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden">
+            <button
+              onClick={() => setTargetMonth((m) => shiftMonthStr(m, -1))}
+              className="px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+            >
+              ◀ 前の月
+            </button>
+            <input
+              type="month"
+              value={targetMonth}
+              onChange={(e) => e.target.value && setTargetMonth(e.target.value)}
+              className="border-x border-stone-200 px-2 py-2 text-sm font-semibold bg-white"
+            />
+            <button
+              onClick={() => setTargetMonth((m) => shiftMonthStr(m, 1))}
+              disabled={isCurrentMonth}
+              className="px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              次の月 ▶
+            </button>
+          </div>
+          {!isCurrentMonth && (
+            <button
+              onClick={() => setTargetMonth(currentMonthStr())}
+              className="px-3 py-2 rounded-xl border border-stone-300 text-xs font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+            >
+              今月
+            </button>
+          )}
+          {loading && <span className="text-[11px] text-stone-400">読み込み中…</span>}
           {report && report.summary.total_questions === 0 && (
             <button
               onClick={() => setIsSamplePreview((v) => !v)}
@@ -481,8 +573,14 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
               <span className="text-3xl font-extrabold text-[#E63946]">
                 {activeReport.summary.accuracy_rate}%
               </span>
-              <span className="inline-flex items-center text-[11px] font-bold px-1.5 py-0.5 rounded bg-white text-emerald-700 border border-emerald-200">
-                <ArrowUpRight className="w-3 h-3" />
+              <span
+                className={`inline-flex items-center text-[11px] font-bold px-1.5 py-0.5 rounded bg-white border ${
+                  activeReport.summary.diff_from_last_month.startsWith('-')
+                    ? 'text-rose-700 border-rose-200'
+                    : 'text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {activeReport.summary.diff_from_last_month.startsWith('+') && <ArrowUpRight className="w-3 h-3" />}
                 {activeReport.summary.diff_from_last_month}
               </span>
             </div>
@@ -518,14 +616,17 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
 
             {/* 推移ミニグラフ */}
             <div className="pt-3 border-t border-stone-100">
-              <div className="text-xs font-bold text-stone-700 mb-2">正答率の推移</div>
-              <div className="grid grid-cols-4 gap-2 items-end h-20">
-                {(activeReport.weekly_trend || []).map((w) => (
-                  <div key={w.label} className="flex flex-col items-center gap-1 h-full justify-end">
+              <div className="text-xs font-bold text-stone-700 mb-2">正答率の推移（今月の週ごと）</div>
+              {(activeReport.weekly_trend || []).length === 0 && (
+                <div className="text-[11px] text-stone-400 py-6 text-center">この月の採点データはまだありません</div>
+              )}
+              <div className="flex gap-2 items-end h-20">
+                {(activeReport.weekly_trend || []).map((w, i) => (
+                  <div key={`${w.label}-${i}`} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
                     <span className="text-[10px] font-bold text-[#E63946]">{w.accuracy}%</span>
                     <div
                       className="w-full max-w-[36px] rounded-t-md bg-[#E63946]/80"
-                      style={{ height: `${Math.max(8, w.accuracy * 0.6)}%` }}
+                      style={{ height: `${Math.max(8, w.accuracy * 0.6)}%`, transition: 'height 0.5s ease' }}
                     />
                     <span className="text-[10px] text-stone-500">{w.label}</span>
                   </div>
@@ -534,6 +635,44 @@ export const MonthlyReportTab: React.FC<MonthlyReportTabProps> = ({
             </div>
           </div>
         </div>
+
+        {/* 過去6ヶ月の成績推移（タップで月切替） */}
+        {history.length > 0 && (
+          <div className="rounded-2xl border border-stone-200 p-5 bg-white">
+            <h4 className="font-bold text-stone-900 text-sm mb-3 flex items-center gap-1.5">
+              <TrendingUp className="w-4 h-4 text-[#E63946]" />
+              過去6ヶ月の成績推移
+              <span className="no-print text-[10px] font-medium text-stone-400 ml-1">（月をタップすると切り替わります）</span>
+            </h4>
+            <div className="flex gap-2 items-end h-32">
+              {history.map((h) => {
+                const active = h.month === targetMonth;
+                return (
+                  <button
+                    key={h.month}
+                    onClick={() => setTargetMonth(h.month)}
+                    className="flex-1 flex flex-col items-center gap-1 h-full justify-end cursor-pointer group"
+                  >
+                    <span className={`text-[10px] font-bold ${active ? 'text-[#E63946]' : 'text-stone-500'}`}>
+                      {h.total_questions > 0 ? `${Math.round(h.accuracy)}%` : '―'}
+                    </span>
+                    <div
+                      className={`w-full max-w-[40px] rounded-t-md ${
+                        active ? 'bg-[#E63946]' : 'bg-stone-300 group-hover:bg-rose-300'
+                      }`}
+                      style={{
+                        height: `${h.total_questions > 0 ? Math.max(6, (h.accuracy / historyMax) * 75) : 3}%`,
+                        transition: 'height 0.5s ease, background-color 0.2s',
+                      }}
+                    />
+                    <span className={`text-[10px] ${active ? 'font-bold text-stone-900' : 'text-stone-500'}`}>{h.label}</span>
+                    <span className="text-[9px] text-stone-400">{h.total_questions}問</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* 4. 予想得点シミュレーター & 5. ワースト苦手単元 TOP3 */}
         <div className="grid md:grid-cols-2 gap-6">

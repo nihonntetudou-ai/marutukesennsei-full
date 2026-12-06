@@ -186,6 +186,12 @@ export interface MonthlyReportData {
     label: string;
     accuracy: number;
   }[];
+  monthly_history?: {
+    month: string;
+    label: string;
+    accuracy: number;
+    total_questions: number;
+  }[];
   teacher_comment: string;
 }
 

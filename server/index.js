@@ -77,6 +77,7 @@ function createAccountWorkspace(studentName = '学習者') {
   return {
     settings,
     weeklyPrints: initialPrints,
+    gradingHistory: [],
     wrongBank: [],
     schoolNotes: [],
     lastAdvice: null,
@@ -270,6 +271,21 @@ function findPrintFlexible(weeklyPrints = [], rawId = '') {
     if (byDay) return byDay;
   }
   return weeklyPrints[0] || null;
+}
+
+function upsertGradingHistory(db, sheet) {
+  if (!db.gradingHistory) db.gradingHistory = [];
+  if (!sheet || !Array.isArray(sheet.gradingResults) || sheet.gradingResults.length === 0) return;
+  const snapshot = JSON.parse(JSON.stringify(sheet));
+  const idx = db.gradingHistory.findIndex((h) => h.id === snapshot.id);
+  if (idx >= 0) {
+    db.gradingHistory[idx] = snapshot;
+  } else {
+    db.gradingHistory.unshift(snapshot);
+    if (db.gradingHistory.length > 500) {
+      db.gradingHistory.length = 500;
+    }
+  }
 }
 
 // 認証エンドポイント用 ブルートフォース対策レートリミッタ
@@ -932,6 +948,12 @@ app.post('/api/prints/generate-week', async (req, res) => {
     schoolNotes: db.schoolNotes,
     wrongBank: db.wrongBank,
   });
+  // 新しい1週間プリントを作る前に、採点済みの過去プリントを履歴に自動保存して成績グラフから消えないようにする
+  for (const oldPrint of db.weeklyPrints || []) {
+    if (oldPrint.status === '採点済み') {
+      upsertGradingHistory(db, oldPrint);
+    }
+  }
   db.weeklyPrints = prints;
   saveStore(store);
   res.json({ source, weeklyPrints: db.weeklyPrints });
@@ -1008,6 +1030,9 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   print.hanamaruEarned = grading.hanamaruEarned;
   print.redPenAnnotations = grading.redPenAnnotations || [];
   print.gradingResults = grading.results;
+  if (grading.source !== 'requires-ai-api' && grading.source !== 'gemini-error') {
+    upsertGradingHistory(db, print);
+  }
 
   const wrongTips = [];
   if (grading.source !== 'requires-ai-api') {
@@ -1167,6 +1192,7 @@ app.patch('/api/prints/:id/grade-item', (req, res) => {
   const circleCount = print.gradingResults.filter((r) => r.mark === '○').length;
   print.hanamaruEarned =
     print.gradingResults.length > 0 && circleCount / print.gradingResults.length >= 0.8;
+  upsertGradingHistory(db, print);
 
   saveStore(store);
   res.json({ print, wrongBank: db.wrongBank });
@@ -1236,6 +1262,7 @@ app.post('/api/prints/:id/recheck-item', async (req, res) => {
     existingWrong.redPenTip = rechecked.redPenTip;
     existingWrong.resolved = false;
   }
+  upsertGradingHistory(db, print);
 
   saveStore(store);
   res.json({
@@ -1533,9 +1560,29 @@ app.post('/api/understanding-test/grade', async (req, res) => {
     }
   }
 
-  // テスト結果も勉強法・ノートへ自動保存
+  // 理解度テストの結果も成績履歴へ自動保存（月間成績表のグラフに即反映）
   const okCount = graded.results.filter((r) => r.mark === '○').length;
   const acc = Math.round((okCount / graded.results.length) * 100);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  upsertGradingHistory(db, {
+    id: `utest-sheet-${Date.now()}`,
+    dayIndex: 1,
+    dateStr: todayStr,
+    gradedAt: new Date().toISOString(),
+    title: `理解度テスト（${todayStr}）`,
+    grade: db.settings.grade,
+    difficulty: db.settings.difficulty,
+    status: '採点済み',
+    hanamaruEarned: acc >= 80,
+    problems: items.map((it) => it.problem),
+    gradingResults: graded.results.map((r) => {
+      const src = items.find((i) => i.problem.id === r.problemId);
+      return {
+        ...r,
+        detectedSubject: src?.problem?.subject || '算数・数学',
+      };
+    }),
+  });
   db.schoolNotes.unshift({
     id: `utest-note-${Date.now()}`,
     createdAt: new Date().toISOString(),

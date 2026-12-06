@@ -688,6 +688,9 @@ export function App() {
             settings={state.settings}
             onGoToReviewPrint={() => setActiveTab('wrong')}
             onNotify={showToast}
+            refreshKey={`${state.weeklyPrints
+              .map((p) => `${p.id}:${p.status}:${p.gradedAt || ''}:${(p.gradingResults || []).map((r) => r.mark).join('')}`)
+              .join('|')}::${state.wrongBank.length}::${state.schoolNotes.length}`}
           />
         )}
 

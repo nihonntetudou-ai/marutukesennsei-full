@@ -975,12 +975,45 @@ JSON形式で返してください：
   };
 }
 
+function sheetMonthKey(p) {
+  return String(p?.gradedAt || p?.dateStr || '').slice(0, 7);
+}
+
+function shiftMonth(monthStr, delta) {
+  const [y, m] = monthStr.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthAccuracy(sheets) {
+  let total = 0;
+  let pts = 0;
+  for (const s of sheets) {
+    for (const r of s.gradingResults || []) {
+      total++;
+      pts += r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0;
+    }
+  }
+  return { total, accuracy: total > 0 ? Number(((pts / total) * 100).toFixed(1)) : 0 };
+}
+
 export async function buildMonthlyReport({ db, targetMonth }) {
-  const { settings, weeklyPrints, wrongBank } = db;
-  const monthStr = targetMonth || new Date().toISOString().slice(0, 7);
-  const gradedAll = weeklyPrints.filter((p) => p.status === '採点済み');
-  const gradedMonth = gradedAll.filter((p) => (p.gradedAt || p.dateStr || '').startsWith(monthStr));
-  const prints = gradedMonth.length > 0 ? gradedMonth : gradedAll;
+  const settings = db.settings || {};
+  const weeklyPrints = db.weeklyPrints || [];
+  const wrongBank = db.wrongBank || [];
+  const monthStr = /^\d{4}-\d{2}$/.test(targetMonth || '') ? targetMonth : new Date().toISOString().slice(0, 7);
+
+  // 過去の採点履歴＋現在のプリントを統合（id重複は除外）
+  const byId = new Map();
+  for (const s of [...(db.gradingHistory || []), ...weeklyPrints]) {
+    if (!s || s.status !== '採点済み' || !Array.isArray(s.gradingResults) || s.gradingResults.length === 0) continue;
+    byId.set(s.id, s);
+  }
+  const allGraded = Array.from(byId.values());
+  // 選んだ月のデータだけを集計（他の月のデータで埋めない）
+  const prints = allGraded
+    .filter((p) => sheetMonthKey(p) === monthStr)
+    .sort((a, b) => String(a.gradedAt || a.dateStr || '').localeCompare(String(b.gradedAt || b.dateStr || '')));
 
   let totalQuestions = 0;
   let circleCount = 0;
@@ -1011,7 +1044,7 @@ export async function buildMonthlyReport({ db, targetMonth }) {
     const prTotal = (pr.gradingResults || []).length;
 
     for (const r of pr.gradingResults || []) {
-      const prob = pr.problems.find((p) => p.id === r.problemId);
+      const prob = (pr.problems || []).find((p) => p.id === r.problemId);
       totalQuestions++;
       const pts = r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0;
       if (r.mark === '○') {
@@ -1049,9 +1082,9 @@ export async function buildMonthlyReport({ db, targetMonth }) {
     }
   }
 
-  // 未解決のwrongBankからもミス内訳・苦手単元を補完
+  // その月のwrongBankからミス内訳を補完
   for (const w of wrongBank) {
-    if (totalQuestions === 0) {
+    if (totalQuestions === 0 && String(w.createdAt || w.originalDate || '').startsWith(monthStr)) {
       const tag = w.mistakeTag || inferMistakeTag(w.problem, w.mark, w.isHandwritingIssue);
       if (tag === '計算ミス') mistakeCounts.calculation_error++;
       else if (tag === '単位・ケアレスミス') mistakeCounts.careless_unit_spelling++;
@@ -1112,14 +1145,37 @@ export async function buildMonthlyReport({ db, targetMonth }) {
     .sort((a, b) => a.accuracy - b.accuracy)
     .slice(0, 3);
 
-  const weeklyTrend = prints.slice(0, 4).map((p, i) => {
-    const resList = p.gradingResults || [];
-    const pts = resList.reduce((acc, r) => acc + (r.mark === '○' ? 1 : r.mark === '△' ? 0.5 : 0), 0);
-    return {
-      label: `Day ${p.dayIndex || i + 1}`,
-      accuracy: resList.length > 0 ? Math.round((pts / resList.length) * 100) : 0,
-    };
-  });
+  // 週ごとの推移（1〜7日=第1週 ...）
+  const weekBuckets = [[], [], [], [], []];
+  for (const p of prints) {
+    const day = Number(String(p.dateStr || p.gradedAt || '').slice(8, 10)) || 1;
+    weekBuckets[Math.min(4, Math.floor((day - 1) / 7))].push(p);
+  }
+  const weeklyTrend = weekBuckets
+    .map((b, i) => ({ label: `第${i + 1}週`, ...monthAccuracy(b) }))
+    .filter((w) => w.total > 0)
+    .map((w) => ({ label: w.label, accuracy: Math.round(w.accuracy) }));
+
+  // 過去6ヶ月の推移
+  const monthlyHistory = [];
+  for (let i = 5; i >= 0; i--) {
+    const mk = shiftMonth(monthStr, -i);
+    const st = monthAccuracy(allGraded.filter((p) => sheetMonthKey(p) === mk));
+    monthlyHistory.push({
+      month: mk,
+      label: `${Number(mk.slice(5, 7))}月`,
+      accuracy: st.accuracy,
+      total_questions: st.total,
+    });
+  }
+  const prevStat = monthlyHistory[4];
+  let diffFromLastMonth = '±0.0%';
+  if (totalQuestions > 0 && prevStat.total_questions > 0) {
+    const d = Number((accuracyRate - prevStat.accuracy).toFixed(1));
+    diffFromLastMonth = d > 0 ? `+${d}%` : d < 0 ? `${d}%` : '±0.0%';
+  } else if (totalQuestions > 0) {
+    diffFromLastMonth = '先月データなし';
+  }
 
   // 先生キャラクター口調で総評を作成
   const personaKey = settings.teacherPersona || 'gentle';
@@ -1146,7 +1202,7 @@ export async function buildMonthlyReport({ db, targetMonth }) {
       study_days: studyDaysSet.size,
       total_questions: totalQuestions,
       accuracy_rate: accuracyRate,
-      diff_from_last_month: totalQuestions > 0 ? '+4.5%' : '±0.0%',
+      diff_from_last_month: diffFromLastMonth,
       hanamaru_count: hanamaruCount,
     },
     subject_scores: {
@@ -1163,6 +1219,7 @@ export async function buildMonthlyReport({ db, targetMonth }) {
     },
     weak_topics: weakTopics,
     weekly_trend: weeklyTrend,
+    monthly_history: monthlyHistory,
     teacher_comment: teacherComment,
   };
 }
