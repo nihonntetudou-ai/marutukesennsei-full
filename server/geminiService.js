@@ -481,6 +481,7 @@ function normalizeOcrMath(raw) {
     .replace(/[＋]/g, '+')
     .replace(/[−ー―]/g, '-')
     .replace(/[×✕＊]/g, '*')
+    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1*$2')
     .replace(/[÷／]/g, '/')
     .replace(/[＝]/g, '=')
     .replace(/\s+/g, ' ')
