@@ -627,21 +627,18 @@ export const localFallbackApi = {
               redPenTip: ok ? '' : prob?.hint || '',
             };
           })
-        : pr.problems.map((prob, idx) => {
-            const messy = payload.simulatedQuality === 'messy' && idx === 1;
-            const mark = messy ? '△' : '○';
-            return {
-              problemId: prob.id,
-              detectedSubject: prob.subject,
-              detectedQuestion: prob.question,
-              mark,
-              studentAnswerRead: mark === '○' ? prob.answer : '（文字のかすれ注意）',
-              reason: mark === '○' ? '自社AI採点：よくできています！' : '文字をもう少し丁寧に書くとさらに良くなります。',
-              isHandwritingIssue: messy,
-              mistakeTag: messy ? '単位・ケアレスミス' : undefined,
-              redPenTip: messy ? 'はっきり書こう！' : '',
-            };
-          });
+        : [
+            {
+              problemId: `ocr-empty-${Date.now()}`,
+              detectedQuestion: '画像から文字を読み取れませんでした',
+              mark: '△' as const,
+              studentAnswerRead: '（読み取り待機中）',
+              reason: '別の問題（Day 1など）へ勝手にすり替えません。読み取り結果欄に式や答えを入力するか、はっきり撮影して再読み取りしてください。',
+              isHandwritingIssue: true,
+              mistakeTag: '単位・ケアレスミス' as const,
+              redPenTip: '明るい場所で撮り直すか文字を入力してね',
+            },
+          ];
 
     const okCount = results.filter((r) => r.mark === '○').length;
     const acc = results.length > 0 ? Math.round((okCount / results.length) * 100) : 0;

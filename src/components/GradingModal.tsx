@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DailyPrint, MarkStatus, ProblemItem, TeacherPersona } from '../types';
 import { HanamaruStamp, RedPenMark } from './RedPenMark';
+import { recognizeImageText } from '../ocrEngine';
 
 interface GradingModalProps {
   print: DailyPrint;
@@ -53,6 +54,8 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(print.uploadedImageDataUrl);
   const [simulatedQuality, setSimulatedQuality] = useState<'auto' | 'messy'>('auto');
   const [ocrText, setOcrText] = useState('');
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
   const [loading, setLoading] = useState(false);
   const [gradeError, setGradeError] = useState('');
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -165,11 +168,25 @@ export const GradingModal: React.FC<GradingModalProps> = ({
       reader.readAsDataURL(file);
     });
 
+  const runOcrOnImage = async (dataUrl: string): Promise<string> => {
+    setOcrBusy(true);
+    setOcrProgress(0);
+    try {
+      const text = await recognizeImageText(dataUrl, (pct) => setOcrProgress(pct));
+      if (text) setOcrText(text);
+      return text;
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const compressed = await compressImageToDataUrl(file);
     setImageDataUrl(compressed);
+    setOcrText('');
+    await runOcrOnImage(compressed);
   };
 
   const handleRunGrade = async () => {
@@ -181,9 +198,13 @@ export const GradingModal: React.FC<GradingModalProps> = ({
         finalImage = canvasRef.current.toDataURL('image/png');
         setImageDataUrl(finalImage);
       }
+      let finalOcr = ocrText.trim();
+      if (!finalOcr && finalImage) {
+        finalOcr = (await runOcrOnImage(finalImage)).trim();
+      }
       await onSubmitGrade(print.id, {
         imageDataUrl: finalImage,
-        ocrText: ocrText.trim() || undefined,
+        ocrText: finalOcr || undefined,
         simulatedQuality,
       });
       setTimeout(() => {
@@ -393,14 +414,30 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 </p>
 
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold text-stone-700">
-                    読み取り文字・解答の入力（任意：式や答えを書くと自社AIが1行ずつ検算します）
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-[11px] font-bold text-stone-700">
+                      自社AI 文字認識結果（写真から自動読み取り・手修正も可能）
+                    </label>
+                    {imageDataUrl && (
+                      <button
+                        type="button"
+                        disabled={ocrBusy}
+                        onClick={() => runOcrOnImage(imageDataUrl)}
+                        className="text-[11px] font-bold text-[#E63946] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {ocrBusy ? `文字認識中 ${ocrProgress}%...` : '画像から再読み取り'}
+                      </button>
+                    )}
+                  </div>
                   <textarea
                     rows={3}
                     value={ocrText}
                     onChange={(e) => setOcrText(e.target.value)}
-                    placeholder={'例：\n7 + 5 = 12\n14 - 6 = 8'}
+                    placeholder={
+                      ocrBusy
+                        ? `画像から文字を読み取っています（${ocrProgress}%）...`
+                        : '写真を選ぶと自動で読み取ります（手書きで読みにくい場合はここで補えます）'
+                    }
                     className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -433,10 +470,14 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
               <button
                 onClick={handleRunGrade}
-                disabled={loading}
+                disabled={loading || ocrBusy}
                 className="w-full py-3 rounded-xl bg-[#E63946] text-white font-bold text-sm hover:bg-rose-700 disabled:opacity-50 transition shadow-sm cursor-pointer"
               >
-                {loading ? '自社AIで丸つけ中...' : '自社AIで赤ペン採点する'}
+                {ocrBusy
+                  ? `文字認識中（${ocrProgress}%）...`
+                  : loading
+                  ? '自社AIで丸つけ中...'
+                  : '自社AIで赤ペン採点する'}
               </button>
             </div>
           </div>

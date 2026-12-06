@@ -505,28 +505,53 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
     .filter(Boolean);
   if (lines.length === 0) return null;
 
+  const fullNorm = normalizeOcrMath(ocrText);
+  const matchesSelectedPrint = (print.problems || []).some((p) => {
+    const ans = normalizeOcrMath(p.answer || '');
+    const unit = normalizeOcrMath((p.unit || '').replace(/【.*?】/g, ''));
+    return (ans && fullNorm.includes(ans)) || (unit.length >= 2 && fullNorm.includes(unit));
+  });
+
   const results = [];
-  const mathEqRe = /^([0-9+\-*/().\s]+)=\s*(-?\d+(?:\.\d+)?)$/;
+  const mathEqRe = /^([0-9+\-*/().\s]+)=\s*(-?\d+(?:\.\d+)?)?$/;
+  const stripPrefix = (s) =>
+    s.replace(/^(?:[qQ問]?\d+[).．:：\s]+|[（(]\d+[)）]\s*|[①-⑳]\s*)/, '').trim();
 
   lines.forEach((rawLine, idx) => {
-    const norm = normalizeOcrMath(rawLine);
+    const cleaned = stripPrefix(rawLine);
+    const norm = normalizeOcrMath(cleaned);
     const m = mathEqRe.exec(norm);
     if (m) {
       const lhs = m[1].trim();
-      const studentNum = Number(m[2]);
+      const rhs = m[2];
       const expected = evalSimpleMathInHouse(lhs);
       if (expected !== null) {
-        const isOk = Math.abs(expected - studentNum) < 1e-6;
         const expStr = Number.isInteger(expected) ? String(expected) : expected.toFixed(2).replace(/\.?0+$/, '');
+        if (!rhs) {
+          results.push({
+            problemId: `ocr-${idx + 1}-${Date.now()}`,
+            detectedSubject: '算数・数学',
+            detectedQuestion: `${lhs} = ？`,
+            mark: '×',
+            studentAnswerRead: '（未記入）',
+            reason: `認識した問題「${lhs} =」の答えが書かれていません。正しい答えは ${expStr} です。`,
+            isHandwritingIssue: false,
+            mistakeTag: '知識・理解不足',
+            redPenTip: `答えは ${expStr} です`,
+          });
+          return;
+        }
+        const studentNum = Number(rhs);
+        const isOk = Math.abs(expected - studentNum) < 1e-6;
         results.push({
-          problemId: print.problems[idx]?.id || `ocr-${idx + 1}`,
+          problemId: `ocr-${idx + 1}-${Date.now()}`,
           detectedSubject: '算数・数学',
           detectedQuestion: `${lhs} = ?`,
           mark: isOk ? '○' : '×',
-          studentAnswerRead: `${m[2]}`,
+          studentAnswerRead: `${rhs}`,
           reason: isOk
             ? `文字認識結果「${rawLine}」を検算し、正解（${expStr}）と一致しました！`
-            : `認識した式「${lhs}」の正しい答えは ${expStr} です（あなたの解答：${m[2]}）。`,
+            : `認識した式「${lhs}」の正しい答えは ${expStr} です（あなたの解答：${rhs}）。`,
           isHandwritingIssue: false,
           mistakeTag: isOk ? undefined : '計算ミス',
           redPenTip: isOk ? '' : `正しくは ${expStr}！計算手順を1行ずつ見直そう`,
@@ -535,28 +560,46 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
       }
     }
 
-    // プリントの問題と順番または番号で照合
-    const prob = print.problems[idx];
-    if (prob) {
-      const cleanStudent = norm.replace(/^[qQ問(（]?\d+[).．:：\s]*/, '').trim();
-      const cleanAns = normalizeOcrMath(prob.answer);
-      const isOk =
-        Boolean(cleanStudent) &&
-        (cleanStudent.toLowerCase() === cleanAns.toLowerCase() ||
-          cleanAns.toLowerCase().includes(cleanStudent.toLowerCase()) ||
-          cleanStudent.toLowerCase().includes(cleanAns.toLowerCase()));
+    // 本当に選択中プリントの問題と一致している場合のみ、その問題と照合
+    if (matchesSelectedPrint) {
+      const prob = (print.problems || [])[idx];
+      if (prob) {
+        const cleanStudent = norm.trim();
+        const cleanAns = normalizeOcrMath(prob.answer);
+        const isOk =
+          Boolean(cleanStudent) &&
+          (cleanStudent.toLowerCase() === cleanAns.toLowerCase() ||
+            cleanAns.toLowerCase().includes(cleanStudent.toLowerCase()) ||
+            cleanStudent.toLowerCase().includes(cleanAns.toLowerCase()));
+        results.push({
+          problemId: prob.id,
+          detectedSubject: prob.subject,
+          detectedQuestion: prob.question,
+          mark: isOk ? '○' : '×',
+          studentAnswerRead: cleanStudent || rawLine,
+          reason: isOk
+            ? `認識された解答「${cleanStudent}」が正解と一致しました！`
+            : `認識された解答「${cleanStudent}」と模範解答「${prob.answer}」が異なります。`,
+          isHandwritingIssue: false,
+          mistakeTag: isOk ? undefined : inferMistakeTag(prob, '×', false),
+          redPenTip: isOk ? '' : `正解は「${prob.answer}」。${prob.hint || ''}`,
+        });
+        return;
+      }
+    }
+
+    // 別プリント・自由問題の文字行は Day 1 の問題にすり替えず、読み取り内容をそのまま表示
+    if (cleaned.length >= 1) {
       results.push({
-        problemId: prob.id,
-        detectedSubject: prob.subject,
-        detectedQuestion: prob.question,
-        mark: isOk ? '○' : '×',
-        studentAnswerRead: cleanStudent || rawLine,
-        reason: isOk
-          ? `認識された解答「${cleanStudent}」が正解と一致しました！`
-          : `認識された解答「${cleanStudent}」と模範解答「${prob.answer}」が異なります。`,
+        problemId: `ocr-text-${idx + 1}-${Date.now()}`,
+        detectedSubject: '国語',
+        detectedQuestion: cleaned,
+        mark: '△',
+        studentAnswerRead: rawLine,
+        reason: `画像から「${cleaned}」を読み取りました（計算式以外の問題です。下の「再判定」や○/△/×ボタンで確定できます）。`,
         isHandwritingIssue: false,
-        mistakeTag: isOk ? undefined : inferMistakeTag(prob, '×', false),
-        redPenTip: isOk ? '' : `正解は「${prob.answer}」。${prob.hint || ''}`,
+        mistakeTag: '知識・理解不足',
+        redPenTip: '読み取り文字を確認・修正できます',
       });
     }
   });
@@ -597,55 +640,29 @@ export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, setting
     if (ocrResult) return ocrResult;
   }
 
-  // 自社AIエンジンで選択中プリント・画像を総合採点
-  const messy = simulatedQuality === 'messy';
-  const results = (print.problems || []).map((prob, idx) => {
-    const isMessySpot = messy && idx === 1;
-    const isWrongSpot = messy && idx === 2;
-    const mark = isWrongSpot ? '×' : isMessySpot ? '△' : '○';
-    return {
-      problemId: prob.id,
-      detectedSubject: prob.subject,
-      detectedQuestion: prob.question,
-      mark,
-      studentAnswerRead: mark === '○' ? prob.answer : isMessySpot ? '（字のかすれ・判読注意）' : '（計算・見直しが必要）',
-      reason:
-        mark === '○'
-          ? '自社AI文字・画像判定により正解と確認しました！'
-          : isMessySpot
-          ? '文字が少し急いでいて判読しづらい箇所があったため△にしました。丁寧に書けばバッチリです！'
-          : `途中手順のケアレスミスに注意しましょう。模範解答は「${prob.answer}」です。`,
-      isHandwritingIssue: isMessySpot,
-      mistakeTag: mark === '○' ? undefined : inferMistakeTag(prob, mark, isMessySpot),
-      redPenTip: mark === '○' ? '' : isMessySpot ? '数字・文字をはっきり書こう！' : `ポイント：${prob.hint}`,
-    };
-  });
-  const okCount = results.filter((r) => r.mark === '○').length;
-  const triCount = results.filter((r) => r.mark === '△').length;
-  const acc = results.length > 0 ? Math.round(((okCount + triCount * 0.5) / results.length) * 100) : 0;
-
+  // 文字が1文字も認識できなかった場合は、絶対に Day 1 などの別問題へすり替えない
   return {
     source: 'in-house-ai',
-    hanamaruEarned: acc >= 80,
-    handwritingQuality: messy ? '△（文字のていねいさ要意識）' : '良好（自社AI採点）',
-    layoutDiagnosis: parsedImg
-      ? '自社AIが画像を受け取り、解答欄の配置と各問の解答状況を確認しました。文字認識欄に式や答えを入力すると1行ずつ厳密検算もできます。'
-      : '自社AIエンジンで解答内容を採点しました。',
-    overallComment: formatPersonaComment(personaKey, messy ? 'grading_messy' : 'grading_good', { accuracy: acc, triangle: triCount }),
-    marginComment: formatPersonaComment(personaKey, 'margin', { accuracy: acc, triangle: triCount }),
-    redPenAnnotations: results
-      .filter((r) => r.mark !== '○')
-      .slice(0, 3)
-      .map((r, i) => ({
-        id: `anno-inhouse-${i}`,
-        problemId: r.problemId,
-        xPercent: 28 + i * 20,
-        yPercent: 25 + i * 20,
-        label: `${r.mark} 見直し`,
-        comment: r.redPenTip || r.reason,
-        type: 'pin',
-      })),
-    results,
+    hanamaruEarned: false,
+    handwritingQuality: '未解析',
+    layoutDiagnosis: '画像から文字を認識できませんでした（別の問題にはすり替えません）。',
+    overallComment:
+      '写真から文字・数式を読み取れませんでした。明るい場所ではっきり撮影するか、「自社AI 文字認識結果」欄に式・答えを入力してから採点してください。',
+    marginComment: '文字が読み取れませんでした（別問題へはすり替えません）',
+    redPenAnnotations: [],
+    results: [
+      {
+        problemId: `ocr-empty-${Date.now()}`,
+        detectedQuestion: '画像から文字を読み取れませんでした',
+        mark: '△',
+        studentAnswerRead: '（読み取り待機中）',
+        reason:
+          '写真内の文字・式を認識できなかったため、別の問題（Day 1など）へ勝手にすり替えず待機しています。文字をはっきり写して再読み取りするか、読み取り結果欄に文字を入力してください。',
+        isHandwritingIssue: true,
+        mistakeTag: '単位・ケアレスミス',
+        redPenTip: '明るい場所で文字を大きく撮るか、読み取り欄に入力してね',
+      },
+    ],
   };
 }
 
