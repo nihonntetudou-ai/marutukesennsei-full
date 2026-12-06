@@ -230,6 +230,7 @@ struct SettingsAndPlanTabView: View {
 
     @State private var draft: StudySettings = StudySettings()
     @State private var reminderDate: Date = Date()
+    @State private var apiKeyInput: String = ""
     @State private var showAuthSheet: Bool = false
     @State private var showPlanSheet: Bool = false
     @State private var familyCodeInput: String = ""
@@ -257,7 +258,8 @@ struct SettingsAndPlanTabView: View {
                             let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)
                             draft.reminderHour = comps.hour ?? 17
                             draft.reminderMinute = comps.minute ?? 0
-                            store.updateSettings(draft, newApiKey: nil, clearKey: false)
+                            store.updateSettings(draft, newApiKey: apiKeyInput.isEmpty ? nil : apiKeyInput, clearKey: false)
+                            apiKeyInput = ""
                         } label: {
                             Label("設定を保存する", systemImage: "checkmark.circle.fill")
                                 .font(.headline.bold())
@@ -582,13 +584,41 @@ struct SettingsAndPlanTabView: View {
             HStack {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(.green)
-                Text("自社AI 文字認識＆採点エンジン（外部APIキー不要）")
+                Text("AI採点エンジン設定（Gemini API ＋ オンデバイス）")
                     .font(.subheadline.bold())
             }
 
-            Text("Apple Vision（オンデバイス文字認識）＋ 自社数式・語句採点エンジンで動作します。外部APIキーの入力は不要で、暗号化（AES-GCM＋Keychain）により端末内で安全に処理されます。")
+            Toggle("外部AI（Google Gemini API）への送信に同意する", isOn: $draft.externalAiConsentGranted)
+                .font(.caption.bold())
+                .tint(Color.redPen)
+
+            Text("送信先：Google LLC（Gemini API）／送信内容：撮影した問題画像・手書き文字・質問文／利用目的：AIによる文字認識・採点・問題作成・解説生成のみに使用します。未同意・キー未設定時は端末内（Apple Vision）のみで動作します。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+
+            if draft.externalAiConsentGranted {
+                SecureField(
+                    store.hasGeminiApiKey ? "Gemini APIキー（保存済み・変更時のみ入力）" : "Gemini APIキーを入力（AIza...）",
+                    text: $apiKeyInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                if store.hasGeminiApiKey {
+                    HStack {
+                        Label("APIキーはiOS Keychainで暗号化保存済み", systemImage: "checkmark.seal.fill")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button("削除", role: .destructive) {
+                            store.updateSettings(draft, newApiKey: nil, clearKey: true)
+                            apiKeyInput = ""
+                        }
+                        .font(.caption2.bold())
+                    }
+                }
+            }
         }
         .padding(14)
         .officialGlassCard(cornerRadius: 16)
@@ -1275,8 +1305,9 @@ struct LegalDocumentSheet: View {
         1. 収集する情報と保存場所
         本アプリ「丸つけ先生」は、学習プリントの採点結果・まちがい集・ノート・学習設定をすべてお使いの端末内（UserDefaultsおよび暗号化領域）に保存します。
 
-        2. 写真・カメラ・文字認識の取り扱い
-        カメラ撮影やフォトライブラリから選択された画像は、Appleのオンデバイス文字認識（Visionフレームワーク）および端末内の数式・語句採点エンジンによって端末内のみで処理されます。写真や手書きデータが外部のAIサーバーへ送信されることはありません。
+        2. 写真・カメラ・文字認識および外部AI送信
+        通常時は、カメラ撮影やフォトライブラリから選択された画像はAppleのオンデバイス文字認識（Visionフレームワーク）によって端末内のみで処理されます。
+        ユーザーが「外部AI（Google Gemini API）への送信に同意する」をオンにしAPIキーを設定した場合に限り、AI採点・問題作成・解説生成の目的でGoogle LLC（Gemini API）へ画像・テキストデータを送信します。送信同意は設定画面からいつでもオフにできます。
 
         3. 外部トラッキング・広告
         本アプリは広告トラッキング（IDFA等）を行わず、第三者へのデータ販売・共有も行いません。

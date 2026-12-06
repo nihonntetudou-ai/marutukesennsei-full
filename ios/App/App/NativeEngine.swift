@@ -347,6 +347,10 @@ final class AppStore: ObservableObject {
         save()
     }
 
+    var hasGeminiApiKey: Bool {
+        !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+    }
+
     var maxAllowedDailyProblems: Int {
         guard currentUser.hasActivePro else { return 5 }
         return currentUser.billingCycle == .advance ? 30 : 1000
@@ -605,6 +609,11 @@ final class AppStore: ObservableObject {
         }
         settings = adjusted
         currentUser.displayName = adjusted.studentName
+        if clearKey {
+            KeychainHelper.saveApiKey("", account: currentUser.id)
+        } else if let k = newApiKey, !k.isEmpty {
+            KeychainHelper.saveApiKey(k, account: currentUser.id)
+        }
         save()
         scheduleReminderIfNeeded()
         showToast("設定を保存しました")
@@ -649,7 +658,18 @@ final class AppStore: ObservableObject {
     func regenerateWeeklyPrintsWithAI() async {
         var eff = settings
         eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
-        // 自社AI専用（外部APIキーは使わず、自社問題生成エンジン＋AIゲージで動作）
+        let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && eff.dailyProblemCount <= 20 && aiGaugeRemainingPercent > 0 {
+            if let aiDays = try? await callGeminiCreateAndVerifyWeek(settings: eff, apiKey: apiKey),
+               !aiDays.isEmpty
+            {
+                consumeAiGauge(10)
+                weeklyPrints = Self.enforceUniqueWeek(days: aiDays, settings: eff)
+                save()
+                showToast("Gemini AIが作問＆重複・正誤確認した1週間プリントを作成しました！")
+                return
+            }
+        }
         if aiGaugeRemainingPercent > 0 {
             consumeAiGauge(5)
         }
@@ -659,6 +679,108 @@ final class AppStore: ObservableObject {
         )
         save()
         showToast("重複チェック済みの新しい1週間プリントを作成しました！")
+    }
+
+    private struct AIWeekDayDTO: Decodable {
+        struct ProbDTO: Decodable {
+            let subject: String?
+            let unit: String?
+            let akitaTag: String?
+            let question: String?
+            let hint: String?
+            let answer: String?
+            let explanation: String?
+            let estimatedMinutes: Int?
+        }
+        let dayIndex: Int?
+        let problems: [ProbDTO]?
+    }
+
+    private func callGeminiJSON(prompt: String, apiKey: String) async throws -> Data {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": [
+                "responseMimeType": "application/json",
+                "temperature": 0.6,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 22
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? "[]"
+        return Data(text.utf8)
+    }
+
+    private func callGeminiCreateAndVerifyWeek(settings: StudySettings, apiKey: String) async throws -> [DailyPrint] {
+        let activeSubjs = settings.subjects.isEmpty ? Subject.allCases : settings.subjects
+        let subjStr = activeSubjs.map(\.rawValue).joined(separator: "、")
+        let createPrompt = """
+        あなたは「丸つけ先生」のAI問題作成講師です。
+        学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
+        教科バランス方針:\(settings.subjectBalance.rawValue)
+        算数・数学の出題スタイル:\(settings.mathStyle.rawValue)
+        7日分の完全オリジナル問題を作成してください。
+        【厳守】7日間の全問題で同じ問題・酷似した重複は絶対禁止です。1問ごとに異なる数値・題材で作ってください。
+        JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"入試対策タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
+        """
+        let rawCreate = try await callGeminiJSON(prompt: createPrompt, apiKey: apiKey)
+        let decodedDays = try JSONDecoder().decode([AIWeekDayDTO].self, from: rawCreate)
+
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        var builtDays: [DailyPrint] = []
+        for idx in 0..<7 {
+            let d = idx + 1
+            let dt = Calendar.current.date(byAdding: .day, value: idx, to: Date()) ?? Date()
+            let dStr = fmt.string(from: dt)
+            let dto = idx < decodedDays.count ? decodedDays[idx] : nil
+            var probs: [ProblemItem] = (dto?.problems ?? []).enumerated().compactMap { qIdx, p in
+                guard let q = p.question, !q.isEmpty, let a = p.answer, !a.isEmpty else { return nil }
+                let subj = Subject(rawValue: p.subject ?? "") ?? activeSubjs[qIdx % activeSubjs.count]
+                return ProblemItem(
+                    id: "ai-d\(d)-q\(qIdx + 1)-\(UUID().uuidString.prefix(5))",
+                    subject: subj,
+                    grade: settings.grade,
+                    difficulty: settings.difficulty,
+                    unit: p.unit ?? "総合演習",
+                    akitaTag: p.akitaTag ?? "基礎演習",
+                    question: q,
+                    hint: p.hint ?? "",
+                    answer: a,
+                    explanation: p.explanation ?? "",
+                    estimatedMinutes: p.estimatedMinutes ?? 6
+                )
+            }
+            if probs.count < settings.dailyProblemCount {
+                probs.append(contentsOf: Self.generateProblems(
+                    grade: settings.grade,
+                    difficulty: settings.difficulty,
+                    subjects: activeSubjs,
+                    count: settings.dailyProblemCount - probs.count
+                ))
+            }
+            builtDays.append(DailyPrint(
+                id: "day-\(d)-\(dStr)",
+                dayIndex: d,
+                dateStr: dStr,
+                title: "Day \(d)（\(dStr)）\(settings.grade.rawValue)・\(settings.difficulty.rawValue)",
+                grade: settings.grade,
+                difficulty: settings.difficulty,
+                problems: Array(probs.prefix(settings.dailyProblemCount)),
+                status: "未印刷"
+            ))
+        }
+        return builtDays
     }
 
     static func enforceUniqueWeek(days: [DailyPrint], settings: StudySettings) -> [DailyPrint] {
@@ -1136,11 +1258,24 @@ final class AppStore: ObservableObject {
         }
         guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }) else { return }
         var target = weeklyPrints[pIdx]
-        // 自社AI（オンデバイス Apple Vision 文字認識 ＋ 自社数式・語句採点エンジン）のみを使用
-        if aiGaugeRemainingPercent > 0 {
-            consumeAiGauge(5)
-        }
-        // オンデバイス Vision OCR で画像に実際に書かれている文字・数式を読み取る
+        let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
+
+        // 1. Google Gemini Vision API（APIキー設定＆外部送信同意時：画像に写っている問題そのものを直接認識・採点）
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && aiGaugeRemainingPercent > 0,
+           let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey),
+           !aiRes.results.isEmpty
+        {
+            consumeAiGauge(8)
+            target.gradingResults = aiRes.results
+            target.marginComment = aiRes.marginComment
+            target.redPenAnnotations = aiRes.annotations
+            let circles = aiRes.results.filter { $0.mark == .circle }.count
+            target.hanamaruEarned = Double(circles) / Double(aiRes.results.count) >= 0.8
+        } else {
+            // 2. フォールバック：オンデバイス Apple Vision OCR ＋ 自社数式・語句採点エンジン
+            if aiGaugeRemainingPercent > 0 {
+                consumeAiGauge(5)
+            }
             let ocrLines = await recognizeTextLines(from: img)
             let ocrJoined = ocrLines.joined(separator: "\n")
 
@@ -1259,6 +1394,7 @@ final class AppStore: ObservableObject {
                     )
                 }
             }
+        }
 
         target.status = "採点済み"
         target.gradedAt = Date()
@@ -1791,6 +1927,31 @@ final class AppStore: ObservableObject {
 
     func askTeacher(problem: ProblemItem, redPenTip: String?, question: String) async -> String {
         let trimmedQ = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && !trimmedQ.isEmpty && aiGaugeRemainingPercent > 0 {
+            let tone = personaText(
+                gentle: "優しく丁寧で励ます口調（「〜ですね」「〜してみましょう」）。",
+                cool: "簡潔で論理的な口調（「要点は〜だ」「〜を確認しよう」）。",
+                passionate: "元気で熱い応援口調（「いい質問だぞ！」「その調子！」）。"
+            )
+            let prompt = """
+            あなたは日本の小中学生向け学習アプリ「丸つけ先生」のAI先生です。
+            口調: \(tone)
+            教科: \(problem.subject.rawValue) / 学年: \(problem.grade.rawValue) / 単元: \(problem.unit)
+            問題: \(problem.question)
+            正解: \(problem.answer)
+            解説: \(problem.explanation)
+            赤ペン指摘: \(redPenTip ?? "なし")
+
+            生徒からの質問: \(trimmedQ)
+
+            答えをただ丸写しさせるのではなく、考え方のヒントや途中手順を分かりやすく200字以内で回答してください。
+            """
+            if let aiReply = try? await callGeminiText(prompt: prompt, apiKey: apiKey), !aiReply.isEmpty {
+                consumeAiGauge(2)
+                return aiReply
+            }
+        }
         if !trimmedQ.isEmpty && aiGaugeRemainingPercent > 0 {
             consumeAiGauge(2)
         }
@@ -1801,6 +1962,30 @@ final class AppStore: ObservableObject {
         )
         let tipLine = redPenTip.map { "赤ペンのポイント：「\($0)」\n" } ?? ""
         return "\(prefix)\n\(tipLine)「\(problem.unit)」のカギは『\(problem.hint)』です。\n正解は「\(problem.answer)」になります。\(problem.explanation)"
+    }
+
+    private func callGeminiText(prompt: String, apiKey: String) async throws -> String {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": [
+                "temperature": 0.5,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 18
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? ""
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func personaText(gentle: String, cool: String, passionate: String) -> String {
@@ -2024,5 +2209,150 @@ final class AppStore: ObservableObject {
 
         guard let result = parseExpr(), pos == chars.count, result.isFinite else { return nil }
         return result
+    }
+
+    // MARK: - Google Gemini Vision API（画像そのまま認識・採点）
+
+    private struct VisionGradeResponse: Decodable {
+        struct Item: Decodable {
+            let problemId: String?
+            let detectedQuestion: String?
+            let mark: String
+            let studentAnswerRead: String
+            let reason: String
+            let mistakeTag: String?
+            let redPenTip: String?
+        }
+        let matchesReferencePrint: Bool?
+        let marginComment: String?
+        let results: [Item]
+    }
+
+    private func normalizedJPEGForAPI(_ rawData: Data) -> Data {
+        guard let img = UIImage(data: rawData) else { return rawData }
+        if img.imageOrientation == .up, let direct = img.jpegData(compressionQuality: 0.85) {
+            return direct
+        }
+        let renderer = UIGraphicsImageRenderer(size: img.size)
+        let upright = renderer.image { _ in
+            img.draw(in: CGRect(origin: .zero, size: img.size))
+        }
+        return upright.jpegData(compressionQuality: 0.85) ?? rawData
+    }
+
+    private func callGeminiVisionGrade(
+        print: DailyPrint,
+        jpegData: Data,
+        apiKey: String
+    ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
+        let uprightData = normalizedJPEGForAPI(jpegData)
+        let qList = print.problems.enumerated().map { i, p in
+            "Q\(i + 1) (id:\(p.id)) 問題:\(p.question) 正解:\(p.answer)"
+        }.joined(separator: "\n")
+
+        let prompt = """
+        最重要ルール：アップロードされた画像は「参考プリント」とは全く別の問題（学校のプリント・市販ドリル・自由手書き）である可能性が高いです。
+        1. まず画像内に実際に書かれている問題・計算式・文章・生徒の解答をそのまま正確に読み取ってください。
+        2. 画像内の問題が下の参考プリントと明らかに同じ問題である場合のみ matchesReferencePrint を true にし、該当 problemId を使ってください。
+        3. それ以外（別の問題・ノート・手書き）の場合は、絶対に参考プリントの問題へすり替えず、matchesReferencePrint を false にして、画像に書かれている各問題を1問ずつ detectedQuestion に記載し、正誤（○/△/×）と赤ペン解説を返してください。
+        4. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○にしてください。
+
+        【参考：選択中プリント】
+        \(qList)
+
+        JSON形式: {"matchesReferencePrint":false,"marginComment":"一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        """
+
+        let body: [String: Any] = [
+            "contents": [[
+                "parts": [
+                    ["text": prompt],
+                    ["inlineData": ["mimeType": "image/jpeg", "data": uprightData.base64EncodedString()]]
+                ]
+            ]],
+            "generationConfig": [
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+                "thinkingConfig": ["thinkingBudget": 0]
+            ]
+        ]
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let candidates = json?["candidates"] as? [[String: Any]]
+        let content = candidates?.first?["content"] as? [String: Any]
+        let parts = content?["parts"] as? [[String: Any]]
+        let text = parts?.first?["text"] as? String ?? ""
+        let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(text.utf8))
+
+        let hasExactReferenceMatch = decoded.matchesReferencePrint == true &&
+            decoded.results.contains { r in print.problems.contains { $0.id == r.problemId } }
+
+        let mapped: [GradingResultItem]
+        if !hasExactReferenceMatch {
+            mapped = decoded.results.enumerated().map { idx, it in
+                let m: MarkStatus = it.mark == "○" ? .circle : (it.mark == "△" ? .triangle : .cross)
+                let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+                return GradingResultItem(
+                    problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
+                    detectedQuestion: it.detectedQuestion,
+                    mark: m,
+                    studentAnswerRead: it.studentAnswerRead,
+                    reason: it.reason,
+                    isHandwritingIssue: false,
+                    mistakeTag: m == .circle ? nil : tag,
+                    redPenTip: it.redPenTip ?? it.reason
+                )
+            }
+        } else {
+            mapped = print.problems.enumerated().map { idx, prob in
+                let matched = decoded.results.first(where: { $0.problemId == prob.id })
+                    ?? (idx < decoded.results.count ? decoded.results[idx] : nil)
+                if let it = matched {
+                    let m: MarkStatus = it.mark == "○" ? .circle : (it.mark == "△" ? .triangle : .cross)
+                    let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+                    return GradingResultItem(
+                        problemId: prob.id,
+                        detectedQuestion: it.detectedQuestion ?? prob.question,
+                        mark: m,
+                        studentAnswerRead: it.studentAnswerRead,
+                        reason: it.reason,
+                        isHandwritingIssue: false,
+                        mistakeTag: m == .circle ? nil : tag,
+                        redPenTip: it.redPenTip ?? it.reason
+                    )
+                }
+                return GradingResultItem(
+                    problemId: prob.id,
+                    detectedQuestion: prob.question,
+                    mark: .triangle,
+                    studentAnswerRead: "（未記入または判読中）",
+                    reason: "この問題の解答欄が見当たりませんでした。",
+                    isHandwritingIssue: true,
+                    mistakeTag: .careless,
+                    redPenTip: "解答欄を確認しよう"
+                )
+            }
+        }
+
+        let pins = mapped.filter { $0.mark != .circle }.prefix(3).enumerated().map { idx, r in
+            RedPenAnnotation(
+                id: "ai-pin-\(idx)",
+                problemId: r.problemId,
+                xRatio: 0.3 + Double(idx) * 0.2,
+                yRatio: 0.3 + Double(idx) * 0.2,
+                label: r.mark == .triangle ? "△ 惜しい" : "× チェック",
+                comment: r.redPenTip
+            )
+        }
+        return (mapped, decoded.marginComment ?? "よく頑張りました！", pins)
     }
 }

@@ -289,6 +289,68 @@ struct StudySettings: Codable, Equatable {
     var schoolName: String = ""
     var className: String = ""
     var teacherPersona: TeacherPersona = .gentle
+    var externalAiConsentGranted: Bool = false
+
+    init() {}
+
+    init(
+        studentName: String = "学習者",
+        grade: GradeLevel = .e5,
+        difficulty: Difficulty = .basic,
+        dailyTargetMinutes: Int = 60,
+        dailyProblemCount: Int = 5,
+        includeElementaryEnglish: Bool = true,
+        subjects: [Subject] = Subject.allCases,
+        subjectBalance: SubjectBalanceMode = .even,
+        mathStyle: MathStyleMode = .balanced,
+        reminderEnabled: Bool = true,
+        reminderHour: Int = 17,
+        reminderMinute: Int = 0,
+        paperSize: PaperSize = .a4,
+        schoolName: String = "",
+        className: String = "",
+        teacherPersona: TeacherPersona = .gentle,
+        externalAiConsentGranted: Bool = false
+    ) {
+        self.studentName = studentName
+        self.grade = grade
+        self.difficulty = difficulty
+        self.dailyTargetMinutes = dailyTargetMinutes
+        self.dailyProblemCount = dailyProblemCount
+        self.includeElementaryEnglish = includeElementaryEnglish
+        self.subjects = subjects
+        self.subjectBalance = subjectBalance
+        self.mathStyle = mathStyle
+        self.reminderEnabled = reminderEnabled
+        self.reminderHour = reminderHour
+        self.reminderMinute = reminderMinute
+        self.paperSize = paperSize
+        self.schoolName = schoolName
+        self.className = className
+        self.teacherPersona = teacherPersona
+        self.externalAiConsentGranted = externalAiConsentGranted
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        studentName = try c.decodeIfPresent(String.self, forKey: .studentName) ?? "学習者"
+        grade = try c.decodeIfPresent(GradeLevel.self, forKey: .grade) ?? .e5
+        difficulty = try c.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .basic
+        dailyTargetMinutes = try c.decodeIfPresent(Int.self, forKey: .dailyTargetMinutes) ?? 60
+        dailyProblemCount = try c.decodeIfPresent(Int.self, forKey: .dailyProblemCount) ?? 5
+        includeElementaryEnglish = try c.decodeIfPresent(Bool.self, forKey: .includeElementaryEnglish) ?? true
+        subjects = try c.decodeIfPresent([Subject].self, forKey: .subjects) ?? Subject.allCases
+        subjectBalance = try c.decodeIfPresent(SubjectBalanceMode.self, forKey: .subjectBalance) ?? .even
+        mathStyle = try c.decodeIfPresent(MathStyleMode.self, forKey: .mathStyle) ?? .balanced
+        reminderEnabled = try c.decodeIfPresent(Bool.self, forKey: .reminderEnabled) ?? true
+        reminderHour = try c.decodeIfPresent(Int.self, forKey: .reminderHour) ?? 17
+        reminderMinute = try c.decodeIfPresent(Int.self, forKey: .reminderMinute) ?? 0
+        paperSize = try c.decodeIfPresent(PaperSize.self, forKey: .paperSize) ?? .a4
+        schoolName = try c.decodeIfPresent(String.self, forKey: .schoolName) ?? ""
+        className = try c.decodeIfPresent(String.self, forKey: .className) ?? ""
+        teacherPersona = try c.decodeIfPresent(TeacherPersona.self, forKey: .teacherPersona) ?? .gentle
+        externalAiConsentGranted = try c.decodeIfPresent(Bool.self, forKey: .externalAiConsentGranted) ?? false
+    }
 }
 
 struct ChatMessageItem: Identifiable, Equatable {

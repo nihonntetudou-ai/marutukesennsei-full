@@ -2,7 +2,6 @@ import { AKITA_EXAM_TENDENCIES, buildWeeklyProblems } from './akitaCurriculum.js
 import { generateProblemsFromTemplates } from './problemGenerator.js';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
-const IN_HOUSE_AI_ONLY = true;
 
 export const PERSONA_PROFILES = {
   gentle: {
@@ -82,8 +81,40 @@ function formatPersonaComment(personaKey, type, context = {}) {
   return '';
 }
 
-async function callGemini() {
-  throw new Error('IN_HOUSE_AI_ONLY');
+async function callGemini({ apiKey, parts, jsonMode = false, temperature = 0.25 }) {
+  const key = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!key) {
+    throw new Error('GEMINI_API_KEY_NOT_SET');
+  }
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+  const generationConfig = {
+    temperature,
+    thinkingConfig: { thinkingBudget: 0 },
+  };
+  if (jsonMode) {
+    generationConfig.responseMimeType = 'application/json';
+  }
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': key,
+    },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig,
+    }),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+  }
+  const data = await resp.json();
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  if (!text) {
+    throw new Error('Empty response from Gemini API');
+  }
+  return text;
 }
 
 function parseDataUrl(dataUrl) {
