@@ -596,11 +596,15 @@ struct SettingsAndPlanTabView: View {
             HStack {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(.green)
-                Text("AI採点エンジン設定（Gemini API ＋ オンデバイス）")
+                Text("AI採点エンジン設定（標準：オンデバイスAI）")
                     .font(.subheadline.bold())
             }
 
-            Toggle("外部AI（Google Gemini API）への送信に同意する", isOn: $draft.externalAiConsentGranted)
+            Text("APIキーを設定しなくても、端末内のApple Vision＋自社採点エンジンでそのまま丸つけ・問題作成が利用できます。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            Toggle("【任意・上級者向け】外部AI（Google Gemini API）を使う", isOn: $draft.externalAiConsentGranted)
                 .font(.caption.bold())
                 .tint(Color.redPen)
                 .onChange(of: draft.externalAiConsentGranted) { _, newVal in
@@ -608,7 +612,7 @@ struct SettingsAndPlanTabView: View {
                     store.save()
                 }
 
-            Text("送信先：Google LLC（Gemini API）／送信内容：撮影した問題画像・手書き文字・質問文／利用目的：AIによる文字認識・採点・問題作成・解説生成のみに使用します。未同意・キー未設定時は端末内（Apple Vision）のみで動作します。")
+            Text("送信先：Google LLC（Gemini API）／送信内容：撮影した問題画像・手書き文字・質問文／利用目的：AIによる文字認識・採点・問題作成・解説生成のみに使用します。未同意・キー未設定時は端末内のみで動作します。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -911,7 +915,7 @@ struct AccountAuthSheet: View {
                     TextField("ログインID（英数字2文字以上）", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("パスワード（4文字以上）", text: $password)
+                    SecureField("パスワード（6文字以上）", text: $password)
 
                     if isRegister {
                         TextField("表示名（例：ささき たいが）", text: $displayName)
@@ -1124,7 +1128,7 @@ struct ApplePayPlanSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("課金・自動更新について")
                             .font(.caption.bold())
-                        Text("・7日短期パス（¥250）は買い切りです。アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥6,800/年）は自動更新サブスクリプションです。\n・お支払いはApple IDアカウントに請求されます。期間終了の24時間前までに自動更新をオフにしない限り、同じ期間・金額で自動更新されます。\n・解約はiPhoneの「設定」＞「Apple ID」＞「サブスクリプション」からいつでも行えます。")
+                        Text("・7日短期パス（¥250）は7日間有効な非更新型サブスクリプションです（自動更新なし）。アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥7,800/年）は自動更新サブスクリプションです。\n・お支払いはApple IDアカウントに請求されます。期間終了の24時間前までに自動更新をオフにしない限り、同じ期間・金額で自動更新されます。\n・解約はiPhoneの「設定」＞「Apple ID」＞「サブスクリプション」からいつでも行えます。")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
 
@@ -1202,13 +1206,11 @@ final class StoreKitPurchaseManager: ObservableObject {
     private var updatesTask: Task<Void, Never>?
 
     init() {
-        updatesTask = Task.detached { [weak self] in
+        updatesTask = Task { @MainActor [weak self] in
             for await result in StoreKit.Transaction.updates {
                 if case .verified(let transaction) = result {
                     await transaction.finish()
-                    await MainActor.run {
-                        self?.statusMessage = nil
-                    }
+                    self?.statusMessage = nil
                 }
             }
         }
@@ -1254,6 +1256,9 @@ final class StoreKitPurchaseManager: ObservableObject {
                 switch verification {
                 case .verified(let transaction):
                     await transaction.finish()
+                    if cycle == .pass7d {
+                        return Calendar.current.date(byAdding: .day, value: 7, to: transaction.purchaseDate)
+                    }
                     return transaction.expirationDate
                 case .unverified(_, let err):
                     statusMessage = "購入の検証に失敗しました: \(err.localizedDescription)"
@@ -1289,10 +1294,16 @@ final class StoreKitPurchaseManager: ObservableObject {
             if case .verified(let transaction) = result,
                transaction.revocationDate == nil,
                let cycle = BillingCycle.allCases.first(where: { $0.productID == transaction.productID }) {
-                if let exp = transaction.expirationDate, exp < Date() {
+                let effectiveExpiration: Date? = {
+                    if cycle == .pass7d {
+                        return Calendar.current.date(byAdding: .day, value: 7, to: transaction.purchaseDate)
+                    }
+                    return transaction.expirationDate
+                }()
+                if let exp = effectiveExpiration, exp < Date() {
                     continue
                 }
-                return (cycle, transaction.expirationDate)
+                return (cycle, effectiveExpiration)
             }
         }
         statusMessage = "有効な購入履歴が見つかりませんでした。"
@@ -1317,6 +1328,13 @@ struct LegalDocumentSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(docType.rawValue)
                         .font(.title3.bold())
+                    if let webURL = URL(string: docType == .privacy ? "https://marutsuke-sensei.com/privacy" : "https://marutsuke-sensei.com/terms") {
+                        Link(destination: webURL) {
+                            Label("Web版の公開ページを開く", systemImage: "safari")
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.redPen)
+                        }
+                    }
                     Text(docType == .privacy ? privacyText : termsText)
                         .font(.subheadline)
                         .lineSpacing(5)
@@ -1356,8 +1374,8 @@ struct LegalDocumentSheet: View {
         本アプリは小中学生向けの学習プリント作成・丸つけ・復習支援を提供します。
 
         2. アプリ内課金・サブスクリプション
-        ・7日短期パス（¥250）は7日間有効な買い切りプランです。
-        ・アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥6,800/年）は自動更新サブスクリプションです。
+        ・7日短期パス（¥250）は購入日から7日間有効な非更新型サブスクリプションです（自動更新なし）。
+        ・アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥7,800/年）は自動更新サブスクリプションです。
         ・お支払いは購入確認時にApple IDアカウントへ請求されます。
         ・現在の期間終了の24時間前までに解約しない限り、サブスクリプションは自動的に更新されます。
         ・管理および解約は、iPhoneの「設定」＞「Apple ID」＞「サブスクリプション」から行えます。

@@ -102,7 +102,10 @@ function verifyPassword(password, stored) {
   const [salt, hash] = (stored || '').split(':');
   if (!salt || !hash) return false;
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(derived, 'hex'));
+  const a = Buffer.from(hash, 'hex');
+  const b = Buffer.from(derived, 'hex');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function sanitizeUser(u) {
@@ -400,13 +403,26 @@ function getEffectiveAiAllow(req, user, db) {
   return canUseAiWithGauge(req, user, db);
 }
 
-function isProActive(_req, user) {
+function isProActive(req, user) {
   if (FREE_DEMO_MODE) return true;
+  // Web版はすべて無料で利用可能（iOSアプリ専用課金のみ判定）
+  if (req && req.headers?.['x-native-ios'] !== '1') return true;
   if (user?.plan !== 'app_pro') return false;
   if (user.billingCycle === 'pass_7d' && user.planExpiresAt) {
     return Date.now() < new Date(user.planExpiresAt).getTime();
   }
   return true;
+}
+
+function getTrustedOrigin(req) {
+  if (process.env.PUBLIC_ORIGIN) return process.env.PUBLIC_ORIGIN.replace(/\/+$/, '');
+  const origin = String(req.headers?.origin || '');
+  if (origin && (ALLOWED_ORIGIN_RE.test(origin) || EXTRA_ALLOWED_ORIGINS.includes(origin))) {
+    return origin.replace(/\/+$/, '');
+  }
+  const host = String(req.headers?.host || 'localhost:3001').replace(/[^a-zA-Z0-9.:-]/g, '');
+  const proto = process.env.NODE_ENV === 'production' ? 'https' : 'http';
+  return `${proto}://${host}`;
 }
 
 function verifyDeveloperPromoCode(rawCode) {
@@ -729,9 +745,7 @@ app.post('/api/billing/subscribe', authRateLimit, async (req, res) => {
   }
   try {
     const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
-    const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const safeOrigin = `${proto}://${reqHost}`;
+    const safeOrigin = getTrustedOrigin(req);
     const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
     const body = new URLSearchParams({
       mode,
@@ -789,9 +803,7 @@ app.post('/api/billing/checkout', authRateLimit, async (req, res) => {
   try {
     const mode = billingCycle === 'pass_7d' ? 'payment' : 'subscription';
     // Open Redirect防止：自ホストと一致する安全なHTTPS/localhostオリジンのみ許可
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001').toLowerCase();
-    const proto = req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const safeOrigin = `${proto}://${reqHost}`;
+    const safeOrigin = getTrustedOrigin(req);
     const idempotencyKey = `chk_${user.id}_${billingCycle}_${Math.floor(Date.now() / 10000)}`;
     const body = new URLSearchParams({
       mode,
@@ -1651,6 +1663,14 @@ app.post('/api/understanding-test/grade', async (req, res) => {
   });
 });
 
+app.get('/privacy', (_req, res) => {
+  res.sendFile(path.join(ROOT_DIR, 'public', 'privacy.html'));
+});
+
+app.get('/terms', (_req, res) => {
+  res.sendFile(path.join(ROOT_DIR, 'public', 'terms.html'));
+});
+
 const distDir = path.join(ROOT_DIR, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
@@ -1658,6 +1678,12 @@ if (fs.existsSync(distDir)) {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
+
+app.use((err, _req, res, _next) => {
+  console.error('[Server Error]', err?.message || err);
+  if (res.headersSent) return;
+  res.status(err?.status || 500).json({ error: 'サーバーエラーが発生しました。しばらくしてからお試しください。' });
+});
 
 const PORT = process.env.PORT || 3001;
 await restoreStoreFromExternalIfNeeded(ENC_DB_PATH);

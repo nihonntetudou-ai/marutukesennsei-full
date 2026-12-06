@@ -481,7 +481,9 @@ export function App() {
                         : 'bg-stone-100 text-stone-600 border border-stone-200'
                     }`}
                   >
-                    {FREE_DEMO_MODE
+                    {!appEnv.isNativeIOS
+                      ? 'Web版・全機能無料'
+                      : FREE_DEMO_MODE
                       ? '全機能無料'
                       : access.tier === 'pro'
                       ? access.isAdvance
@@ -512,7 +514,7 @@ export function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold cursor-pointer"
               >
                 <User className="w-3.5 h-3.5 text-[#E63946]" />
-                {(state.user?.isGuest || state.user?.id === 'guest') ? 'ログイン/プラン' : state.user?.displayName}
+                {(state.user?.isGuest || state.user?.id === 'guest') ? (appEnv.isNativeIOS ? 'ログイン/プラン' : 'ログイン') : state.user?.displayName}
               </button>
             </div>
           </div>

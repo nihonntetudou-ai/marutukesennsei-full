@@ -102,7 +102,7 @@ export function getEffectiveAccess(
   billingCycle?: BillingCycle
 ): EffectiveAccess {
   const env = detectAppEnvironment();
-  if (FREE_DEMO_MODE) {
+  if (FREE_DEMO_MODE || !env.isNativeIOS) {
     return {
       tier: 'pro',
       isAdvance: false,
@@ -113,7 +113,7 @@ export function getEffectiveAccess(
       canUseMonthlyAnalytics: true,
       canUseHandwritingCanvas: true,
       canUseSchoolNotes: true,
-      reasonLabel: '全機能無料（デモ公開中）',
+      reasonLabel: 'Web版・全機能無料',
     };
   }
   const isAdvance = billingCycle === 'advance';

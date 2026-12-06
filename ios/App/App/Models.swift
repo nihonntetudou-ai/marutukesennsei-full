@@ -103,7 +103,7 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
 
     var priceLabel: String {
         switch self {
-        case .pass7d: return "¥250（買い切り）"
+        case .pass7d: return "¥250（7日間・非更新型）"
         case .advance: return "¥480 / 月（1日30問・丸つけ15回）"
         case .monthly: return "¥780 / 月（無制限）"
         case .yearly: return "¥7,800 / 年（無制限）"

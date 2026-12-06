@@ -10,7 +10,8 @@ import Vision
 // MARK: - iOS Keychain によるAPIキー暗号保護
 enum KeychainHelper {
     private static let service = "jp.marutsuke.sensei.apikey"
-    private static func fallbackKey(account: String) -> String { "marutsuke_apikey_fallback_\(account)" }
+    private static func encryptedFallbackKey(account: String) -> String { "marutsuke_apikey_aes_\(account)" }
+    private static func legacyPlainFallbackKey(account: String) -> String { "marutsuke_apikey_fallback_\(account)" }
 
     static func saveApiKey(_ key: String, account: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,15 +21,20 @@ enum KeychainHelper {
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
-        UserDefaults.standard.removeObject(forKey: fallbackKey(account: account))
+        UserDefaults.standard.removeObject(forKey: encryptedFallbackKey(account: account))
+        UserDefaults.standard.removeObject(forKey: legacyPlainFallbackKey(account: account))
         guard !trimmed.isEmpty else { return }
         var addQuery = query
         addQuery[kSecValueData as String] = Data(trimmed.utf8)
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         if status != errSecSuccess {
-            // シミュレータ等のKeychain entitlement未設定環境向けフォールバック保存
-            UserDefaults.standard.set(trimmed, forKey: fallbackKey(account: account))
+            // Keychain未使用環境ではAES-GCMで暗号化して保存（平文では保存しない）
+            if let sealed = try? AES.GCM.seal(Data(trimmed.utf8), using: loadOrCreateMasterKey()),
+               let combined = sealed.combined
+            {
+                UserDefaults.standard.set(combined, forKey: encryptedFallbackKey(account: account))
+            }
         }
     }
 
@@ -46,8 +52,15 @@ enum KeychainHelper {
             let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
         }
-        return (UserDefaults.standard.string(forKey: fallbackKey(account: account)) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let encData = UserDefaults.standard.data(forKey: encryptedFallbackKey(account: account)),
+           let box = try? AES.GCM.SealedBox(combined: encData),
+           let plain = try? AES.GCM.open(box, using: loadOrCreateMasterKey()),
+           let str = String(data: plain, encoding: .utf8)
+        {
+            return str.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        UserDefaults.standard.removeObject(forKey: legacyPlainFallbackKey(account: account))
+        return ""
     }
 
     static func loadOrCreateMasterKey() -> SymmetricKey {
@@ -478,8 +491,8 @@ final class AppStore: ObservableObject {
 
     func register(username: String, password: String, displayName: String, role: AccountRole) throws {
         let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard clean.count >= 2, password.count >= 4 else {
-            throw NSError(domain: "Auth", code: 1, userInfo: [NSLocalizedDescriptionKey: "IDは2文字以上、パスワードは4文字以上で入力してください"])
+        guard clean.count >= 2, password.count >= 6 else {
+            throw NSError(domain: "Auth", code: 1, userInfo: [NSLocalizedDescriptionKey: "IDは2文字以上、パスワードは6文字以上で入力してください"])
         }
         if accounts.contains(where: { $0.username == clean }) {
             throw NSError(domain: "Auth", code: 2, userInfo: [NSLocalizedDescriptionKey: "このIDはすでに登録されています"])
@@ -1137,7 +1150,7 @@ final class AppStore: ObservableObject {
                         )
                     } else if mode == 1 {
                         let price = Int.random(in: 6...28) * 100
-                        let pct = [10, 20, 25, 30, 40].randomElement()!
+                        let pct = [10, 20, 25, 30, 40].randomElement() ?? 20
                         let ans = price * (100 - pct) / 100
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .math, grade: grade, difficulty: difficulty,
@@ -1251,7 +1264,7 @@ final class AppStore: ObservableObject {
                         )
                     } else {
                         let mass = Int.random(in: 2...9) * 10
-                        let vol = [5, 10, 20, 25].randomElement()!
+                        let vol = [5, 10, 20, 25].randomElement() ?? 10
                         let density = Double(mass) / Double(vol)
                         item = ProblemItem(
                             id: UUID().uuidString, subject: .science, grade: grade, difficulty: difficulty,
@@ -2015,6 +2028,16 @@ final class AppStore: ObservableObject {
             }
         }()
         return await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var hasResumed = false
+            let resumeOnce: ([String]) -> Void = { lines in
+                lock.lock()
+                defer { lock.unlock() }
+                guard !hasResumed else { return }
+                hasResumed = true
+                continuation.resume(returning: lines)
+            }
+
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
                     let observations = req.results as? [VNRecognizedTextObservation] ?? []
@@ -2026,7 +2049,7 @@ final class AppStore: ObservableObject {
                         let width: CGFloat
                         let height: CGFloat
                     }
-                    var boxes: [OCRBox] = observations.compactMap { obs in
+                    let boxes: [OCRBox] = observations.compactMap { obs in
                         guard let str = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                               !str.isEmpty else { return nil }
                         let b = obs.boundingBox
@@ -2109,7 +2132,7 @@ final class AppStore: ObservableObject {
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         return joined.isEmpty ? nil : joined
                     }
-                    continuation.resume(returning: lines)
+                    resumeOnce(lines)
                 }
                 request.recognitionLevel = .accurate
                 request.recognitionLanguages = ["ja-JP", "en-US"]
@@ -2118,7 +2141,7 @@ final class AppStore: ObservableObject {
                 do {
                     try handler.perform([request])
                 } catch {
-                    continuation.resume(returning: [])
+                    resumeOnce([])
                 }
             }
         }

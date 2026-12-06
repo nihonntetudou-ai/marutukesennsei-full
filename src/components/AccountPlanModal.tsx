@@ -15,7 +15,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { AccountRole, BillingCycle, UserAccount } from '../types';
-import { ADVANCE_PLAN, EffectiveAccess, PLANS } from '../plans';
+import { ADVANCE_PLAN, EffectiveAccess, PLANS, detectAppEnvironment } from '../plans';
 import {
   FamilySummaryData,
   fetchFamilySummary,
@@ -76,7 +76,9 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
   onReloadState,
   onNotify,
 }) => {
-  const [section, setSection] = useState<'plan' | 'account'>('plan');
+  const appEnv = detectAppEnvironment();
+  const isWebFreeMode = !appEnv.isNativeIOS;
+  const [section, setSection] = useState<'plan' | 'account'>(isWebFreeMode ? 'account' : 'plan');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -258,17 +260,19 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
 
         {/* タブ切替 */}
         <div className="px-6 pt-4 flex flex-wrap gap-2 border-b border-stone-100 pb-3">
-          <button
-            onClick={() => setSection('plan')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-              section === 'plan'
-                ? 'bg-[#E63946] text-white'
-                : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-            }`}
-          >
-            <Crown className="w-4 h-4" />
-            プラン契約
-          </button>
+          {!isWebFreeMode && (
+            <button
+              onClick={() => setSection('plan')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                section === 'plan'
+                  ? 'bg-[#E63946] text-white'
+                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+              }`}
+            >
+              <Crown className="w-4 h-4" />
+              プラン契約
+            </button>
+          )}
           <button
             onClick={() => setSection('account')}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
@@ -280,11 +284,16 @@ export const AccountPlanModal: React.FC<AccountPlanModalProps> = ({
             <User className="w-4 h-4" />
             {isGuest ? 'ログイン / 新規作成' : `アカウント設定（${user?.displayName}）`}
           </button>
+          {isWebFreeMode && (
+            <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+              Web版は全機能無料（課金不要）
+            </span>
+          )}
         </div>
 
         <div className="p-6 space-y-5">
-          {/* ========== プラン画面 ========== */}
-          {section === 'plan' && (
+          {/* ========== プラン画面（iOSアプリ専用・Web版は非表示） ========== */}
+          {!isWebFreeMode && section === 'plan' && (
             <div className="space-y-5">
               {isGuest && (
                 <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3">
