@@ -2050,16 +2050,26 @@ final class AppStore: ObservableObject {
 
     private func evaluateMathLines(_ lines: [String]) -> [GradingResultItem] {
         var out: [GradingResultItem] = []
-        let unitSuffix = #"(?:\s*(?:cm2|cm3|cm²|cm³|m2|m3|m²|m³|mm|cm|km|m|kg|mg|g|mL|dL|L|°|度|円|個|人|本|枚|冊|台|匹|羽|分|秒|時間|日|回|%|％))?"#
+        let unitToken = #"(?:cm2|cm3|cm²|cm³|m2|m3|m²|m³|mm|cm|km|m|kg|mg|g|mL|dL|L|°|度|円|個|人|本|枚|冊|台|匹|羽|分|秒|時間|日|回|%|％)"#
+        let unitSuffix = #"(?:\s*"# + unitToken + #")?"#
         let fullExprPattern = #"([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=\s*(-?[()0-9.\s+\-*/]+)"# + unitSuffix
+        // 余りのある割り算（例：17 ÷ 5 = 3 あまり 2 / 17 ÷ 5 = 3 ... 2）
+        let remPattern = #"^\s*(\d+)\s*/\s*(\d+)\s*=\s*(\d+)\s*(?:あまり|余り|あ|\.\.\.|…|R|r)\s*(\d+)\s*$"#
+        // 比の等式（例：3 : 4 = 6 : 8 / 3 : 4 = x : 12）
+        let ratioEqPattern = #"^\s*(-?\d+(?:\.\d+)?)\s*:\s*(-?\d+(?:\.\d+)?)\s*=\s*(-?\d+(?:\.\d+)?)\s*:\s*(-?\d+(?:\.\d+)?)\s*$"#
+        // 1変数方程式（例：2x + 3 = 11, 60 + 70 + ア = 180, 180 - x = 55）
+        let varEqPattern = #"^\s*([()0-9.\s+\-*/]*[xyaア-オ□][()0-9.\s+\-*/]*)\s*=\s*([()0-9.\s+\-*/]+)\s*$"#
         // 「12 + 34  [46]」「12 × 3  (36)」「12 + 34   答 46」のように = が無く問題の次に箱・スペースで答えが書かれている形式
         let exprFollowedByBoxPattern = #"^\s*([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*?)(?:\s{2,}|\s+(?:答(?:え)?|こたえ)[:：]?\s*)\(?\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*\)?"# + unitSuffix + #"\s*$"#
         let lhsOnlyPattern = #"^\s*([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=?\s*$"#
-        let numOnlyPattern = #"^\s*(?:(?:答(?:え)?|こたえ|A)[:：.]?\s*)?(?:□\s*=\s*|=)?\s*\(?\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*\)?"# + unitSuffix + #"\s*$"#
+        let numOnlyPattern = #"^\s*(?:(?:答(?:え)?|こたえ|A)[:：.]?\s*)?(?:[xyaア-オ□]\s*=\s*|=)?\s*\(?\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*\)?"# + unitSuffix + #"\s*$"#
         let boxEqPattern = #"^\s*(?:(□)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(□))\s*=\s*(-?\d+(?:\.\d+)?)"# + unitSuffix + #"\s*$"#
         let cmpPattern = #"^\s*([()0-9.\s+\-*/]+)\s*(<=|>=|<|>)\s*([()0-9.\s+\-*/]+)\s*$"#
 
         guard let fullRegex = try? NSRegularExpression(pattern: fullExprPattern),
+              let remRegex = try? NSRegularExpression(pattern: remPattern),
+              let ratioRegex = try? NSRegularExpression(pattern: ratioEqPattern),
+              let varEqRegex = try? NSRegularExpression(pattern: varEqPattern),
               let followedRegex = try? NSRegularExpression(pattern: exprFollowedByBoxPattern),
               let lhsRegex = try? NSRegularExpression(pattern: lhsOnlyPattern),
               let numRegex = try? NSRegularExpression(pattern: numOnlyPattern),
@@ -2091,6 +2101,67 @@ final class AppStore: ObservableObject {
                 .replacingOccurrences(of: "▢", with: "□")
                 .replacingOccurrences(of: "▯", with: "□")
                 .replacingOccurrences(of: "口", with: "□")
+                .replacingOccurrences(of: "½", with: "(1/2)")
+                .replacingOccurrences(of: "⅓", with: "(1/3)")
+                .replacingOccurrences(of: "⅔", with: "(2/3)")
+                .replacingOccurrences(of: "¼", with: "(1/4)")
+                .replacingOccurrences(of: "¾", with: "(3/4)")
+                .replacingOccurrences(of: "⅕", with: "(1/5)")
+                .replacingOccurrences(of: "⅖", with: "(2/5)")
+                .replacingOccurrences(of: "⅗", with: "(3/5)")
+                .replacingOccurrences(of: "⅘", with: "(4/5)")
+                .replacingOccurrences(of: "⅙", with: "(1/6)")
+                .replacingOccurrences(of: "⅚", with: "(5/6)")
+                .replacingOccurrences(of: "⅛", with: "(1/8)")
+                .replacingOccurrences(of: "⅜", with: "(3/8)")
+                .replacingOccurrences(of: "⅝", with: "(5/8)")
+                .replacingOccurrences(of: "⅞", with: "(7/8)")
+                .replacingOccurrences(of: "²", with: "^2")
+                .replacingOccurrences(of: "³", with: "^3")
+            // 帯分数（例：1と2/3 → (1+2/3)）および日本語分数（例：3分の2 → (2/3)）
+            s = s.replacingOccurrences(
+                of: #"(\d+)\s*と\s*(\d+)\s*/\s*(\d+)"#,
+                with: "($1+$2/$3)",
+                options: .regularExpression
+            )
+            s = s.replacingOccurrences(
+                of: #"(\d+)\s*分の\s*(\d+)"#,
+                with: "($2/$1)",
+                options: .regularExpression
+            )
+            // 累乗（2^2 → (2*2), 3^3 → (3*3*3)）および平方根（√9 → 3）
+            s = s.replacingOccurrences(
+                of: #"(\d+(?:\.\d+)?)\^2"#,
+                with: "($1*$1)",
+                options: .regularExpression
+            )
+            s = s.replacingOccurrences(
+                of: #"(\d+(?:\.\d+)?)\^3"#,
+                with: "($1*$1*$1)",
+                options: .regularExpression
+            )
+            if let sqrtRegex = try? NSRegularExpression(pattern: #"√(\d+(?:\.\d+)?)"#) {
+                let matches = sqrtRegex.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length)).reversed()
+                for m in matches {
+                    let nsS = s as NSString
+                    if let v = Double(nsS.substring(with: m.range(at: 1))), v >= 0 {
+                        let rStr = self.formatMathNumber(sqrt(v))
+                        s = nsS.replacingCharacters(in: m.range, with: rStr)
+                    }
+                }
+            }
+            // 式中の角度記号・単位（例：180° - 65° = 115°、12cm × 5cm = 60cm²）を数値評価用に除去
+            s = s.replacingOccurrences(
+                of: #"(?<=\d)\s*(?:cm2|cm3|cm²|cm³|m2|m3|m²|m³|mm|cm|km|m|kg|mg|g|mL|dL|L|°|度|円|個|人|本|枚|分|秒|時間)"#,
+                with: "",
+                options: .regularExpression
+            )
+            // パーセント（例：30% → (30/100)）
+            s = s.replacingOccurrences(
+                of: #"(\d+(?:\.\d+)?)\s*[%％]"#,
+                with: "($1/100)",
+                options: .regularExpression
+            )
             // 箱の中に書かれた数字（[7], |7|, 【7】, □7 など）を数値として取り出す
             s = s.replacingOccurrences(
                 of: #"[\[\|【「]\s*(-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)\s*[\]\|】」]"#,
@@ -2102,7 +2173,7 @@ final class AppStore: ObservableObject {
                 with: "$1",
                 options: .regularExpression
             )
-            // 空の箱 [ ] / ( ) を □ に統一
+            // 空の箱 [ ] を □ に統一
             s = s.replacingOccurrences(of: #"\[\s*\]"#, with: "□", options: .regularExpression)
             s = s.replacingOccurrences(
                 of: #"(?<=\d|\)|□)\s*[xX・]\s*(?=\d|\(|□)"#,
@@ -2117,6 +2188,105 @@ final class AppStore: ObservableObject {
         for (idx, line) in normLines.enumerated() {
             if consumedIndices.contains(idx) { continue }
             let ns = line as NSString
+
+            // 0A. 余りのある割り算（例：17 ÷ 5 = 3 あまり 2）
+            if let rm = remRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+               let dividend = Int(ns.substring(with: rm.range(at: 1))),
+               let divisor = Int(ns.substring(with: rm.range(at: 2))),
+               divisor != 0,
+               let qAns = Int(ns.substring(with: rm.range(at: 3))),
+               let rAns = Int(ns.substring(with: rm.range(at: 4)))
+            {
+                let expQ = dividend / divisor
+                let expR = dividend % divisor
+                let ok = (qAns == expQ && rAns == expR)
+                out.append(GradingResultItem(
+                    problemId: "ocr-rem-\(idx)-\(out.count)",
+                    detectedQuestion: "\(dividend) ÷ \(divisor) = ?",
+                    mark: ok ? .circle : .cross,
+                    studentAnswerRead: "\(qAns) あまり \(rAns)",
+                    reason: ok
+                        ? "「\(dividend) ÷ \(divisor) = \(expQ) あまり \(expR)」バッチリ正解！◯です！"
+                        : "正しい答えは「\(expQ) あまり \(expR)」です（読み取った解答：\(qAns) あまり \(rAns)）。",
+                    isHandwritingIssue: false,
+                    mistakeTag: ok ? nil : .calculation,
+                    redPenTip: ok ? "バッチリ正解！" : "正解は \(expQ) あまり \(expR)"
+                ))
+                continue
+            }
+
+            // 0B. 比の等式（例：3 : 4 = 6 : 8）
+            if let rtm = ratioRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+               let a = Double(ns.substring(with: rtm.range(at: 1))),
+               let b = Double(ns.substring(with: rtm.range(at: 2))),
+               let c = Double(ns.substring(with: rtm.range(at: 3))),
+               let d = Double(ns.substring(with: rtm.range(at: 4)))
+            {
+                let ok = abs(a * d - b * c) < 0.001
+                out.append(GradingResultItem(
+                    problemId: "ocr-ratio-\(idx)-\(out.count)",
+                    detectedQuestion: "\(formatMathNumber(a)) : \(formatMathNumber(b)) = \(formatMathNumber(c)) : \(formatMathNumber(d))",
+                    mark: ok ? .circle : .cross,
+                    studentAnswerRead: line,
+                    reason: ok
+                        ? "比の性質（内項の積＝外項の積）が成り立っています！◯です！"
+                        : "外項の積（\(formatMathNumber(a * d))）と内項の積（\(formatMathNumber(b * c))）が一致しません。比を見直そう！",
+                    isHandwritingIssue: false,
+                    mistakeTag: ok ? nil : .calculation,
+                    redPenTip: ok ? "バッチリ正解！" : "比の計算を見直そう"
+                ))
+                continue
+            }
+
+            // 0C. 1変数一次方程式・角度の和（例：60 + 70 + ア = 180, 2x + 3 = 11）
+            if let vm = varEqRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                let lhsStr = ns.substring(with: vm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rhsStr = ns.substring(with: vm.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let rhsVal = evalArithmeticExpr(rhsStr),
+                   let varChar = lhsStr.first(where: { "xyaアウエオ□".contains($0) })
+                {
+                    let evalAt: (Double) -> Double? = { v in
+                        var sub = lhsStr
+                        sub = sub.replacingOccurrences(
+                            of: #"(\d+(?:\.\d+)?)\s*\#(varChar)"#,
+                            with: "($1*\(v))",
+                            options: .regularExpression
+                        )
+                        sub = sub.replacingOccurrences(of: String(varChar), with: "(\(v))")
+                        return self.evalArithmeticExpr(sub)
+                    }
+                    if let f0 = evalAt(0), let f1 = evalAt(1), abs(f1 - f0) > 1e-9 {
+                        let expected = (rhsVal - f0) / (f1 - f0)
+                        let expStr = formatMathNumber(expected)
+                        var matchedVarAns = false
+                        for offset in 1...2 where idx + offset < normLines.count {
+                            let cand = normLines[idx + offset]
+                            if let nm = numRegex.firstMatch(in: cand, range: NSRange(location: 0, length: (cand as NSString).length)) {
+                                let ansStr = (cand as NSString).substring(with: nm.range(at: 1))
+                                if let ans = evalArithmeticExpr(ansStr) {
+                                    consumedIndices.insert(idx + offset)
+                                    let ok = abs(expected - ans) < 0.001
+                                    out.append(GradingResultItem(
+                                        problemId: "ocr-eq-\(idx)-\(out.count)",
+                                        detectedQuestion: "\(prettyMathExpr(lhsStr)) = \(prettyMathExpr(rhsStr))",
+                                        mark: ok ? .circle : .cross,
+                                        studentAnswerRead: "\(varChar) = \(ansStr)",
+                                        reason: ok
+                                            ? "方程式「\(prettyMathExpr(lhsStr)) = \(prettyMathExpr(rhsStr))」の答え \(varChar) = \(expStr) 大正解！◯です！"
+                                            : "正しい答えは \(varChar) = \(expStr) です（読み取った解答：\(ansStr)）。移項や逆算を見直そう！",
+                                        isHandwritingIssue: false,
+                                        mistakeTag: ok ? nil : .calculation,
+                                        redPenTip: ok ? "バッチリ正解！" : "\(varChar) = \(expStr)"
+                                    ))
+                                    matchedVarAns = true
+                                    break
+                                }
+                            }
+                        }
+                        if matchedVarAns { continue }
+                    }
+                }
+            }
 
             // 1. 箱（□）の穴埋め式（例：□ + 5 = 12, 3 × □ = 18）
             if let bm = boxRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
@@ -2426,20 +2596,21 @@ final class AppStore: ObservableObject {
         あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
         アップロードされた画像に実際に写っている問題・図形・表・グラフ・箱（□・［ ］・（　））への穴埋め・文章題・生徒の手書き解答をすべて視覚的に読み取り、1問ずつ正確に採点してください。
 
-        【対応すべき幅広い問題形式】
-        1. 図形・視覚問題：三角形・四角形・円・扇形・立体・展開図・角度・面積・体積・平行線・相似/合同・数直線・時計・座標・グラフ・理科の回路/実験図・社会の地図/表など、図に描かれた数値・記号・斜線部分を直接見て検算すること。
-        2. 箱・空欄への穴埋め問題（□・［ ］・（　）・ア/イ/ウ・虫食い筆算）：箱の中や横に手書きされた数字・文字・記号を読み取り、元の式・図・文章に当てはめて正誤判定すること。空欄が複数ある場合は「問1 (ア)」「問1 □」のように1つずつ採点すること。
-        3. 計算・方程式・分数・小数・比・不等式・単位変換（cm, cm², cm³, °, 円, 分 など）・文章題。
-        4. 国語（漢字の読み書き・語句・文法・記述）・英語（穴埋め・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
+        【対応すべき全教科・全問題形式（すべて絶対に認識・採点すること）】
+        1. 角度・図形・視覚問題：三角形の内角の和(180°)・外角・二等辺三角形/正三角形・四角形(360°)・多角形・直線(180°)・直角(90°)・対頂角/同位角/錯角・円周角・分度器・時計の針の角度・辺の長さ・面積・体積・円周/扇形(3.14やπ)・展開図・合同/相似・三平方の定理・座標・グラフ・比例/反比例・一次/二次関数・数直線・理科の回路図/実験図・社会の地図/雨温図/年表。図に描かれた角度・数値・記号・斜線部分を直接目視して必ず検算すること。
+        2. 分数・小数・計算・方程式：縦書き分数（分子/横線/分母）・帯分数・仮分数・約分・通分・小数⇔分数変換・余りのある割り算・筆算・虫食い筆算・累乗・平方根（√）・文字式・展開/因数分解・一次/連立/二次方程式・不等式・比・割合（％・割・分）・速さ・単位変換（mm/cm/m/km, g/kg, mL/dL/L, 秒/分/時間, cm²/m²/a/ha）・文章題・場合の数/確率。約分忘れも厳密にチェックすること。
+        3. 箱・空欄への穴埋め・解答欄（□・［ ］・（　）・ア/イ/ウ・下線部・線結び・記号選択）：問題のすぐ右横・すぐ下・別枠の解答箱に薄い鉛筆で手書きされた数字・分数・角度・語句・記号をすべて読み取り、1つずつ漏れなく採点すること。
+        4. 国語（漢字の読み書き・送り仮名・部首・語句・文法・読解・記述）・英語（単語・熟語・文法・空欄補充・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
 
-        【厳守ルール（最重要：プリント画像を隅々までよく見ること）】
-        1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認してください。補助OCRテキストは箱の中の薄い鉛筆文字を見落とすことがあるため、絶対にOCRだけを信用せず、画像上の実際の筆跡を見て判断してください。
-        2. 特に「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・語句・記号を見落とさず、問題と箱の答えを正確にペアにして採点してください。
-        3. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
-        4. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ△、間違っていれば×にしてください。
-        5. detectedQuestion には画像に実際に書かれていた問題内容（図形問題なら「右の図の三角形の面積」等、穴埋めなら「□ + 5 = 12 の□」等）を分かりやすく記載してください。
+        【厳守ルール（最重要：プリント画像を隅々までよく見て全問漏れなく採点すること）】
+        1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認し、プリントに写っているすべての問題（1問も飛ばさず全問）を上から順・左から順に必ず results 配列に含めてください。
+        2. 補助OCRテキストは角度図形・縦書き分数・箱の中の薄い鉛筆文字を見落とすことがあるため、絶対にOCRだけを信用せず、画像上の実際の図・分数・筆跡を見て判断してください。
+        3. 特に「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・分数・角度・語句・単位を見落とさず、問題と箱の答えを正確にペアにして採点してください。
+        4. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
+        5. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
+        6. detectedQuestion には画像に実際に書かれていた問題内容（角度問題なら「三角形の角アの大きさ」等、分数なら「2/3 + 1/6」等、穴埋めなら「□ + 5 = 12 の□」等）を分かりやすく記載してください。
         \(ocrHintSection)
-        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形の内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字や単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形・分数の内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字・分数・角度・単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
 
         let body: [String: Any] = [
@@ -2452,6 +2623,7 @@ final class AppStore: ObservableObject {
             "generationConfig": [
                 "responseMimeType": "application/json",
                 "temperature": 0.2,
+                "maxOutputTokens": 8192,
                 "thinkingConfig": ["thinkingBudget": 1024]
             ]
         ]

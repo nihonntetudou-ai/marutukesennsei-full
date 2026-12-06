@@ -1009,7 +1009,7 @@ struct GradingSheetView: View {
                     .foregroundStyle(Color.redPen)
             }
 
-            ForEach(Array(results.prefix(15).enumerated()), id: \.element.id) { idx, r in
+            ForEach(Array(results.enumerated()), id: \.element.id) { idx, r in
                 HStack(alignment: .top, spacing: 10) {
                     RedPenMarkView(mark: r.mark, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
