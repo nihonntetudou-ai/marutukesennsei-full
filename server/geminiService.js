@@ -88,9 +88,9 @@ async function callGemini(apiKey, parts, expectJson = false, fastMode = false) {
   }
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const generationConfig = {
-    temperature: fastMode ? 0.2 : 0.3,
+    temperature: fastMode ? 0.0 : 0.2,
     maxOutputTokens: 8192,
-    thinkingConfig: { thinkingBudget: fastMode ? 1024 : 0 },
+    thinkingConfig: { thinkingBudget: fastMode ? 2048 : 0 },
   };
   if (expectJson) {
     generationConfig.responseMimeType = 'application/json';
@@ -686,15 +686,16 @@ export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, setting
 2. 分数・小数・計算・方程式：縦書き分数（分子/横線/分母）・帯分数・仮分数・約分・通分・余りのある割り算・筆算・虫食い筆算・累乗・平方根（√）・文字式・一次/連立/二次方程式・不等式・比・割合（％・割）・速さ・単位変換・文章題・確率。
 3. 箱・空欄への穴埋め・解答欄（□・［ ］・（　）・ア/イ/ウ・線結び・記号選択）：問題の右横・下・解答箱に薄い鉛筆で手書きされた数字・分数・角度・語句・記号をすべて読み取り、1問も漏らさず全問採点すること。
 4. 国語（漢字・語句・文法・読解・記述）・英語（単語・文法・並べ替え・英訳/和訳）・理科・社会。
-【厳守ルール（最重要：プリント画像を隅々までよく見て全問漏れなく採点すること）】
+【厳守ルール（最重要：自分で解き直して正確な正誤判定を行うこと）】
 1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認し、プリントに写っているすべての問題（1問も飛ばさず全問）を results 配列に含めてください。
-2. 補助OCRテキストは角度図形・縦書き分数・箱の中の薄い鉛筆文字を見落とすことがあるため、画像上の実際の図・分数・筆跡を見て判断してください。
-3. 特に「問題のすぐ右横・すぐ下にある解答用の箱（枠線・□・［ ］・（　）・解答欄）」の中に書かれた手書きの答えを見落とさず、問題と箱の答えをペアにして採点してください。
-4. 画像に書かれていない問題を勝手に作ったり、別プリント（Day 1等）の問題へすり替えたりすることは絶対禁止です。
-5. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
-6. detectedQuestion には画像に実際に書かれていた問題内容（角度なら「角アの大きさ」、分数なら「2/3 + 1/6」、穴埋めなら□の位置）を分かりやすく記載してください。
+2. 各問題について、**まず正しい模範解答（correctAnswer）を自分で検算・導出してから**、生徒の解答（studentAnswerRead）と比較して mark（○/△/×）を決定してください。
+3. 補助OCRテキストは誤読を含む場合があるため参考程度にとどめ、画像上の実際の図・分数・筆跡を見て判断してください。
+4. 「問題のすぐ右横・すぐ下にある解答用の箱（枠線・□・［ ］・（　）・解答欄）」の中に書かれた手書きの答えを見落とさず、問題と箱の答えをペアにして採点してください。
+5. 画像に書かれていない問題を勝手に作ったり、別プリント（Day 1等）の問題へすり替えたりすることは絶対禁止です。
+6. 汚い文字・クセ字でも文脈から最大限解読し、合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
+7. detectedQuestion には画像に実際に書かれていた問題内容を分かりやすく記載してください。
 ${ocrHint}
-JSON形式: {"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文・図形内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字や単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
+JSON形式: {"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文・図形内容","correctAnswer":"自分で検算した正しい模範解答","studentAnswerRead":"読み取った生徒の解答","mark":"○|△|×","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
       const aiRes = await callGemini(
         apiKey,
         [

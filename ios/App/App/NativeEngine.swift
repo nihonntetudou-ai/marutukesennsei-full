@@ -2044,41 +2044,54 @@ final class AppStore: ObservableObject {
                     struct OCRBox {
                         let text: String
                         let minX: CGFloat
+                        let maxX: CGFloat
                         let midX: CGFloat
                         let midY: CGFloat
                         let width: CGFloat
                         let height: CGFloat
                     }
-                    let boxes: [OCRBox] = observations.compactMap { obs in
+                    let rawBoxes: [OCRBox] = observations.compactMap { obs in
                         guard let str = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                               !str.isEmpty else { return nil }
                         let b = obs.boundingBox
-                        return OCRBox(text: str, minX: b.minX, midX: b.midX, midY: b.midY, width: b.width, height: b.height)
+                        return OCRBox(text: str, minX: b.minX, maxX: b.maxX, midX: b.midX, midY: b.midY, width: b.width, height: b.height)
                     }
 
-                    // 縦書き分数（分子が上・分母がすぐ下にある整数ペア）を空間位置から (分子/分母) として自動復元
+                    // 縦書き分数（分子が上・分母がすぐ下にあり、かつ横に演算子 +, -, ×, ÷, = が並んでいる場合のみ）を復元
                     let intRegex = try? NSRegularExpression(pattern: #"^\d{1,3}$"#)
                     let isSmallInt: (String) -> Bool = { s in
                         let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
                         guard let r = intRegex else { return false }
                         return r.firstMatch(in: half, range: NSRange(location: 0, length: (half as NSString).length)) != nil
                     }
+                    let opBoxes = rawBoxes.filter { box in
+                        box.text.contains("+") || box.text.contains("＋") ||
+                        box.text.contains("-") || box.text.contains("－") || box.text.contains("−") ||
+                        box.text.contains("×") || box.text.contains("÷") ||
+                        box.text.contains("=") || box.text.contains("＝")
+                    }
                     var used = Set<Int>()
                     var mergedBoxes: [OCRBox] = []
-                    for i in 0..<boxes.count {
+                    for i in 0..<rawBoxes.count {
                         if used.contains(i) { continue }
-                        let top = boxes[i]
+                        let top = rawBoxes[i]
                         if isSmallInt(top.text) {
                             var bestJ: Int?
                             var bestDist: CGFloat = 999
-                            for j in 0..<boxes.count where j != i && !used.contains(j) {
-                                let bot = boxes[j]
+                            for j in 0..<rawBoxes.count where j != i && !used.contains(j) {
+                                let bot = rawBoxes[j]
                                 guard isSmallInt(bot.text) else { continue }
                                 let dx = abs(top.midX - bot.midX)
                                 let dy = top.midY - bot.midY
-                                if dx <= max(0.032, max(top.width, bot.width) * 0.9),
+                                let centerY = (top.midY + bot.midY) / 2
+                                let hasAlignedOp = opBoxes.contains { op in
+                                    abs(op.midY - centerY) <= max(0.02, (top.height + bot.height) * 0.6) &&
+                                    abs(op.midX - top.midX) <= 0.22
+                                }
+                                if hasAlignedOp,
+                                   dx <= max(0.025, max(top.width, bot.width) * 0.75),
                                    dy > 0.008,
-                                   dy <= max(0.07, (top.height + bot.height) * 1.6),
+                                   dy <= max(0.055, (top.height + bot.height) * 1.35),
                                    dy < bestDist
                                 {
                                     bestDist = dy
@@ -2086,7 +2099,7 @@ final class AppStore: ObservableObject {
                                 }
                             }
                             if let j = bestJ {
-                                let bot = boxes[j]
+                                let bot = rawBoxes[j]
                                 used.insert(i)
                                 used.insert(j)
                                 let nHalf = top.text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? top.text
@@ -2094,6 +2107,7 @@ final class AppStore: ObservableObject {
                                 mergedBoxes.append(OCRBox(
                                     text: "(\(nHalf)/\(dHalf))",
                                     minX: min(top.minX, bot.minX),
+                                    maxX: max(top.maxX, bot.maxX),
                                     midX: (top.midX + bot.midX) / 2,
                                     midY: (top.midY + bot.midY) / 2,
                                     width: max(top.width, bot.width),
@@ -2106,9 +2120,9 @@ final class AppStore: ObservableObject {
                         mergedBoxes.append(top)
                     }
 
-                    // 上から下・左から右の読み順で同じ行（問題とその右横の解答箱・分数式など）を1行にまとめる
+                    // 上から下・左から右の読み順で、同じ列の近い要素だけを行にまとめる（2段組みの別問題を混ぜない）
                     let sorted = mergedBoxes.sorted { a, b in
-                        if abs(a.midY - b.midY) > 0.03 {
+                        if abs(a.midY - b.midY) > 0.025 {
                             return a.midY > b.midY
                         }
                         return a.minX < b.minX
@@ -2116,8 +2130,9 @@ final class AppStore: ObservableObject {
                     var rows: [[OCRBox]] = []
                     for box in sorted {
                         if let lastRow = rows.last,
-                           let ref = lastRow.first,
-                           abs(box.midY - ref.midY) <= 0.03
+                           let ref = lastRow.last,
+                           abs(box.midY - ref.midY) <= 0.025,
+                           (box.minX - ref.maxX) <= 0.22
                         {
                             rows[rows.count - 1].append(box)
                         } else {
@@ -2692,6 +2707,7 @@ final class AppStore: ObservableObject {
         struct Item: Decodable {
             let problemId: String?
             let detectedQuestion: String?
+            let correctAnswer: String?
             let mark: String?
             let studentAnswerRead: String?
             let reason: String?
@@ -2742,15 +2758,16 @@ final class AppStore: ObservableObject {
         3. 箱・空欄への穴埋め・解答欄（□・［ ］・（　）・ア/イ/ウ・下線部・線結び・記号選択）：問題のすぐ右横・すぐ下・別枠の解答箱に薄い鉛筆で手書きされた数字・分数・角度・語句・記号をすべて読み取り、1つずつ漏れなく採点すること。
         4. 国語（漢字の読み書き・送り仮名・部首・語句・文法・読解・記述）・英語（単語・熟語・文法・空欄補充・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
 
-        【厳守ルール（最重要：プリント画像を隅々までよく見て全問漏れなく採点すること）】
+        【厳守ルール（最重要：自分で解き直して正確な正誤判定を行うこと）】
         1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認し、プリントに写っているすべての問題（1問も飛ばさず全問）を上から順・左から順に必ず results 配列に含めてください。
-        2. 補助OCRテキストは角度図形・縦書き分数・箱の中の薄い鉛筆文字を見落とすことがあるため、絶対にOCRだけを信用せず、画像上の実際の図・分数・筆跡を見て判断してください。
-        3. 特に「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・分数・角度・語句・単位を見落とさず、問題と箱の答えを正確にペアにして採点してください。
-        4. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
-        5. 汚い文字・クセ字でも文脈から最大限解読し、答えが合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
-        6. detectedQuestion には画像に実際に書かれていた問題内容（角度問題なら「三角形の角アの大きさ」等、分数なら「2/3 + 1/6」等、穴埋めなら「□ + 5 = 12 の□」等）を分かりやすく記載してください。
+        2. 各問題について、**まず問題文・図・式から正しい模範解答（correctAnswer）を自分の計算・知識で正確に求めてから**、生徒の解答（studentAnswerRead）と比較して mark（○/△/×）を決定してください。
+        3. 補助OCRテキストは誤読・桁落ち・分数の崩れを含む場合があるため参考程度にとどめ、必ず画像上の実際の図・分数・筆跡を見て判断してください。
+        4. 「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・分数・角度・語句・単位を見落とさず、問題と箱の答えを正確にペアにして採点してください。
+        5. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
+        6. 汚い文字・クセ字でも文脈から最大限解読し、計算・意味が合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
+        7. detectedQuestion には画像に実際に書かれていた問題内容を分かりやすく記載してください。
         \(ocrHintSection)
-        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形・分数の内容","mark":"○|△|×","studentAnswerRead":"読み取った解答（箱の中の文字・分数・角度・単位も含む）","reason":"採点理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形・分数の内容","correctAnswer":"自分で検算した正しい模範解答","studentAnswerRead":"画像から読み取った生徒の解答","mark":"○|△|×","reason":"正誤の理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
 
         let body: [String: Any] = [
@@ -2762,15 +2779,15 @@ final class AppStore: ObservableObject {
             ]],
             "generationConfig": [
                 "responseMimeType": "application/json",
-                "temperature": 0.2,
+                "temperature": 0.0,
                 "maxOutputTokens": 8192,
-                "thinkingConfig": ["thinkingBudget": 1024]
+                "thinkingConfig": ["thinkingBudget": 2048]
             ]
         ]
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 35
+        req.timeoutInterval = 45
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -2801,7 +2818,10 @@ final class AppStore: ObservableObject {
                 : (["△", "▲", "惜しい"].contains(mkStr) ? .triangle : .cross)
             let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
             let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
-            let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
+            let baseRsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
+            let rsn = (m != .circle && !(it.correctAnswer ?? "").isEmpty && !baseRsn.contains(it.correctAnswer ?? ""))
+                ? "【正解：\(it.correctAnswer ?? "")】\(baseRsn)"
+                : baseRsn
             return GradingResultItem(
                 problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
                 detectedQuestion: it.detectedQuestion,
