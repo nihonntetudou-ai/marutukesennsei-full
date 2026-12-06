@@ -215,7 +215,7 @@ export function App() {
 
   const handleSubmitGrade = async (
     printId: string,
-    payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
+    payload: { imageDataUrl?: string; ocrText?: string; simulatedQuality?: 'auto' | 'messy' }
   ) => {
     try {
       const res = await gradePrint(printId, payload);

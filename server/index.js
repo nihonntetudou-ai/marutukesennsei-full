@@ -283,9 +283,8 @@ function createSessionToken(store, userId) {
 
 function sanitizeSettings(settings) {
   const copy = { ...settings };
-  const hasKey = Boolean(copy.geminiApiKey || process.env.GEMINI_API_KEY);
   copy.geminiApiKey = '';
-  copy.hasGeminiApiKey = hasKey;
+  copy.hasGeminiApiKey = false;
   return copy;
 }
 
@@ -1011,7 +1010,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     return res.status(403).json({ error: msg });
   }
 
-  const { imageDataUrl, simulatedQuality } = req.body || {};
+  const { imageDataUrl, ocrText, simulatedQuality } = req.body || {};
   if (!isValidImageDataUrl(imageDataUrl)) {
     return res.status(400).json({ error: '無効な画像形式です（PNG/JPEG/WEBPのみ対応）' });
   }
@@ -1019,11 +1018,12 @@ app.post('/api/prints/:id/grade', async (req, res) => {
   const grading = await gradeUploadedPrint({
     print,
     imageDataUrl,
+    ocrText,
     settings: { ...db.settings, allowAiApi: aiAllowed },
     simulatedQuality,
   });
-  if (grading.source === 'gemini') {
-    consumeAiGauge(req, user, db, 8);
+  if (grading.source === 'gemini' || grading.source === 'in-house-ai') {
+    consumeAiGauge(req, user, db, 5);
   }
 
   print.status = '採点済み';

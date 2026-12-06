@@ -274,7 +274,7 @@ export async function markPrintAsPrinted(printId: string): Promise<DailyPrint> {
 
 export async function gradePrint(
   printId: string,
-  payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
+  payload: { imageDataUrl?: string; ocrText?: string; simulatedQuality?: 'auto' | 'messy' }
 ): Promise<{
   print: DailyPrint;
   wrongBank: AppState['wrongBank'];

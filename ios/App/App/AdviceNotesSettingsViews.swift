@@ -568,43 +568,13 @@ struct SettingsAndPlanTabView: View {
             HStack {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(.green)
-                Text("セキュリティ保護（AES-GCM暗号化＋Keychain）")
+                Text("自社AI 文字認識＆採点エンジン（外部APIキー不要）")
                     .font(.subheadline.bold())
             }
 
-            if store.currentUser.hasActivePro {
-                Text(
-                    store.hasGeminiApiKey
-                        ? "Gemini APIキー：Keychainに暗号保存済み（実画像AI爆速解読が有効）"
-                        : "Gemini APIキー未設定（設定すると高精度AI画像解読が有効になります）"
-                )
+            Text("Apple Vision（オンデバイス文字認識）＋ 自社数式・語句採点エンジンで動作します。外部APIキーの入力は不要で、暗号化（AES-GCM＋Keychain）により端末内で安全に処理されます。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-
-                SecureField("Gemini APIキーを更新する場合のみ入力", text: $apiKeyInput)
-                    .textFieldStyle(.roundedBorder)
-
-                if store.hasGeminiApiKey {
-                    Button("保存済みAPIキーを削除する", role: .destructive) {
-                        store.updateSettings(draft, newApiKey: nil, clearKey: true)
-                    }
-                    .font(.caption.bold())
-                }
-            } else {
-                Button {
-                    showPlanSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "lock.fill")
-                        Text("Gemini AI API（高精度画像解読・AI解説）はプレミアム課金後に解放")
-                    }
-                    .font(.caption2.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(9)
-                    .background(Color.hanamaruGold.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.black)
-                }
-            }
         }
         .padding(14)
         .officialGlassCard(cornerRadius: 16)

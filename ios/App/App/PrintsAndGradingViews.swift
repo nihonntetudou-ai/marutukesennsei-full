@@ -1481,6 +1481,10 @@ private struct NativeDrillBook: Identifiable {
     let subtitle: String
     let hiraganaSubtitle: String
     let questions: [NativeDrillQuestion]
+
+    var textbookPoints: [String] {
+        questions.map { "・\($0.hint)\n　→ \($0.explanation)" }
+    }
 }
 
 private let NATIVE_DRILL_BOOKS: [NativeDrillBook] = [
@@ -1688,6 +1692,7 @@ struct BookshelfTabView: View {
     @State private var selectedTextbook: [String: String] = (UserDefaults.standard.dictionary(forKey: "marutsuke_ios_textbooks") as? [String: String]) ?? [:]
     @State private var clearedIds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "marutsuke_ios_cleared_drills") ?? [])
     @State private var activeBook: NativeDrillBook? = nil
+    @State private var bookMode: Int = 0 // 0 = 教科書まとめ, 1 = 練習ドリル
     @State private var userAnswers: [String: String] = [:]
     @State private var openHints: Set<String> = []
     @State private var results: [String: Bool]? = nil
@@ -1830,6 +1835,7 @@ struct BookshelfTabView: View {
                                     userAnswers = [:]
                                     openHints = []
                                     results = nil
+                                    bookMode = 0
                                     activeBook = book
                                 } label: {
                                     VStack(alignment: .leading, spacing: 0) {
@@ -1897,11 +1903,69 @@ struct BookshelfTabView: View {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Label("AI消費 0%（オフライン採点）", systemImage: "bolt.slash.fill")
+                            Picker("表示", selection: $bookMode) {
+                                Text("📘 教科書まとめ").tag(0)
+                                Text("✏️ 練習ドリル").tag(1)
+                            }
+                            .pickerStyle(.segmented)
+
+                            Label("AI消費 0%（オフライン採点・教科書対応）", systemImage: "bolt.slash.fill")
                                 .font(.caption.bold())
                                 .foregroundStyle(.green)
 
-                            ForEach(Array(book.questions.enumerated()), id: \.element.id) { idx, q in
+                            if bookMode == 0 {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("この単元のポイント：\(book.subtitle)")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(Color.redPen)
+
+                                    ForEach(Array(book.textbookPoints.enumerated()), id: \.offset) { idx, pt in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("重要ポイント \(idx + 1)")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.blue)
+                                            Text(pt)
+                                                .font(.caption)
+                                                .foregroundStyle(.primary)
+                                        }
+                                        .padding(12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                                    }
+
+                                    if let first = book.questions.first {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("📝 例題と解き方")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.orange)
+                                            Text(first.question)
+                                                .font(.subheadline.bold())
+                                            Text("ヒント：\(first.hint)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            Text("答え：\(first.answer)（\(first.explanation)）")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(Color.redPen)
+                                        }
+                                        .padding(12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                                    }
+
+                                    Button {
+                                        bookMode = 1
+                                    } label: {
+                                        Text("理解できたら練習ドリルへ進む →")
+                                            .font(.headline.bold())
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 12)
+                                            .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                            } else {
+                                ForEach(Array(book.questions.enumerated()), id: \.element.id) { idx, q in
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack(alignment: .top) {
                                         Text("Q\(idx + 1). \(q.question)")
@@ -1970,6 +2034,7 @@ struct BookshelfTabView: View {
                                     .padding(.vertical, 12)
                                     .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
                                     .foregroundStyle(.white)
+                            }
                             }
                         }
                         .padding(16)

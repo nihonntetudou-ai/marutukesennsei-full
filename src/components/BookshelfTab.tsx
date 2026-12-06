@@ -45,6 +45,7 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
     loadJson(CLEARED_KEY, {})
   );
   const [activeBook, setActiveBook] = useState<DrillBook | null>(null);
+  const [bookMode, setBookMode] = useState<'summary' | 'drill'>('summary');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [hintsOpen, setHintsOpen] = useState<Record<string, boolean>>({});
   const [graded, setGraded] = useState<Record<string, boolean> | null>(null);
@@ -52,8 +53,14 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
   const booksForGrade = useMemo(() => {
     const list = DRILL_BOOKS.filter((b) => b.gradeRange.includes(grade));
     const filtered = subjectFilter === 'all' ? list : list.filter((b) => b.subject === subjectFilter);
-    return filtered.sort((a, b) => a.unitOrder - b.unitOrder);
-  }, [grade, subjectFilter]);
+    return filtered.sort((a, b) => {
+      const pubA = textbookPrefs[a.subject] || TEXTBOOK_PUBLISHERS[a.subject][0];
+      const pubB = textbookPrefs[b.subject] || TEXTBOOK_PUBLISHERS[b.subject][0];
+      const ordA = a.publisherOrders?.[pubA] ?? a.unitOrder;
+      const ordB = b.publisherOrders?.[pubB] ?? b.unitOrder;
+      return ordA - ordB;
+    });
+  }, [grade, subjectFilter, textbookPrefs]);
 
   const clearedCount = booksForGrade.filter((b) => Boolean(clearedMap[b.id])).length;
 
@@ -69,6 +76,7 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
 
   const openBook = (book: DrillBook) => {
     setActiveBook(book);
+    setBookMode('summary');
     setAnswers({});
     setHintsOpen({});
     setGraded(null);
@@ -162,10 +170,33 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
           )}
 
           <div>
-            <div className="text-xs font-bold text-stone-400">
-              {textbookPrefs[activeBook.subject] || TEXTBOOK_PUBLISHERS[activeBook.subject][0]} 対応・単元 {activeBook.unitOrder}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-stone-400">
+                {textbookPrefs[activeBook.subject] || TEXTBOOK_PUBLISHERS[activeBook.subject][0]} 対応・{activeBook.term}・単元{' '}
+                {activeBook.publisherOrders?.[textbookPrefs[activeBook.subject] || TEXTBOOK_PUBLISHERS[activeBook.subject][0]] ?? activeBook.unitOrder}
+              </div>
+              <div className="inline-flex rounded-xl bg-stone-100 p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setBookMode('summary')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                    bookMode === 'summary' ? 'bg-white text-[#E63946] shadow-2xs' : 'text-stone-600'
+                  }`}
+                >
+                  📘 {isLowerElem ? 'きょうかしょ' : '教科書まとめ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBookMode('drill')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                    bookMode === 'drill' ? 'bg-white text-[#E63946] shadow-2xs' : 'text-stone-600'
+                  }`}
+                >
+                  ✏️ {isLowerElem ? 'れんしゅうドリル' : '練習ドリル'}
+                </button>
+              </div>
             </div>
-            <h2 className="text-xl font-extrabold text-stone-900 font-maru mt-0.5">
+            <h2 className="text-xl font-extrabold text-stone-900 font-maru mt-1.5">
               {isLowerElem ? activeBook.hiraganaTitle || activeBook.title : activeBook.title}
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
@@ -173,8 +204,52 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
             </p>
           </div>
 
-          <div className="space-y-4">
-            {activeBook.questions.map((q, idx) => {
+          {bookMode === 'summary' ? (
+            <div className="space-y-4">
+              <div className="rounded-2xl bg-sky-50/70 border border-sky-200 p-4 text-sm text-stone-800 leading-relaxed font-medium">
+                {activeBook.summary.lead}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                {activeBook.summary.points.map((pt, i) => (
+                  <div key={i} className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4 space-y-1.5">
+                    <div className="text-xs font-extrabold text-[#E63946]">
+                      {isLowerElem ? `ポイント ${i + 1}` : `重要ポイント ${i + 1}`}：{pt.title}
+                    </div>
+                    <p className="text-xs text-stone-700 leading-relaxed">{pt.body}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                <div className="text-xs font-extrabold text-amber-900">
+                  📝 {isLowerElem ? 'れいだい（ときかたを みてみよう）' : '例題と解き方'}
+                </div>
+                <div className="font-bold text-sm text-stone-900">{activeBook.summary.example.question}</div>
+                <div className="space-y-1 pl-1">
+                  {activeBook.summary.example.steps.map((st, idx) => (
+                    <div key={idx} className="text-xs text-stone-700">
+                      {st}
+                    </div>
+                  ))}
+                </div>
+                <div className="text-xs font-extrabold text-[#E63946] pt-1">
+                  {isLowerElem ? `こたえ：${activeBook.summary.example.answer}` : `【答え】${activeBook.summary.example.answer}`}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setBookMode('drill')}
+                className="w-full py-3.5 rounded-2xl bg-[#E63946] hover:bg-rose-700 text-white font-extrabold text-sm shadow-sm cursor-pointer"
+              >
+                {isLowerElem ? 'わかった！ドリルに ちょうせんする →' : '理解できたら練習ドリルへ進む（AI消費 0%）→'}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-4">
+                {activeBook.questions.map((q, idx) => {
               const mark = graded ? graded[q.id] : undefined;
               return (
                 <div
@@ -252,6 +327,8 @@ export const BookshelfTab: React.FC<BookshelfTabProps> = ({ grade, onNotify }) =
               {isLowerElem ? 'まるつけ する！（AIつかわないよ）' : '今すぐ丸つけ（AI消費 0%）'}
             </button>
           </div>
+            </>
+          )}
         </div>
       </div>
     );

@@ -347,7 +347,7 @@ final class AppStore: ObservableObject {
     }
 
     var hasGeminiApiKey: Bool {
-        currentUser.hasActivePro && !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+        false
     }
 
     var maxAllowedDailyProblems: Int {
@@ -628,18 +628,9 @@ final class AppStore: ObservableObject {
     func regenerateWeeklyPrintsWithAI() async {
         var eff = settings
         eff.dailyProblemCount = min(maxAllowedDailyProblems, max(1, eff.dailyProblemCount))
-        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
-
-        if !apiKey.isEmpty && eff.dailyProblemCount <= 20 && aiGaugeRemainingPercent > 0 {
-            if let aiDays = try? await callGeminiCreateAndVerifyWeek(settings: eff, apiKey: apiKey),
-               !aiDays.isEmpty
-            {
-                consumeAiGauge(10)
-                weeklyPrints = Self.enforceUniqueWeek(days: aiDays, settings: eff)
-                save()
-                showToast("AIが作問＆重複・正誤確認した1週間プリントを作成しました！")
-                return
-            }
+        // 自社AI専用（外部APIキーは使わず、自社問題生成エンジン＋AIゲージで動作）
+        if aiGaugeRemainingPercent > 0 {
+            consumeAiGauge(5)
         }
         weeklyPrints = Self.enforceUniqueWeek(
             days: Self.generateWeek(settings: eff, notes: schoolNotes, wrong: wrongBank),
@@ -1279,18 +1270,12 @@ final class AppStore: ObservableObject {
         guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }) else { return }
         var target = weeklyPrints[pIdx]
         // Gemini API は課金（プレミアム）契約時のみ呼び出し許可
-        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
-
-        // 1. Gemini Vision 高速採点（プレミアム＋APIキー設定時：画像に写っている問題そのものを読み取って採点）
-        if !apiKey.isEmpty && aiGaugeRemainingPercent > 0,
-           let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey)
-        {
-            consumeAiGauge(8)
-            target.gradingResults = aiRes.results
-            target.marginComment = aiRes.marginComment
-            target.redPenAnnotations = aiRes.annotations
-            let circles = aiRes.results.filter { $0.mark == .circle }.count
-            target.hanamaruEarned = !aiRes.results.isEmpty && Double(circles) / Double(aiRes.results.count) >= 0.8
+        // 自社AI（オンデバイス Vision 文字認識 ＋ 自社数式・語句採点エンジン）のみを使用
+        if aiGaugeRemainingPercent > 0 {
+            consumeAiGauge(5)
+        }
+        if false, let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: "") {
+            _ = aiRes
         } else {
             // 2. オンデバイス Vision OCR で画像に実際に書かれている文字・数式を読み取る
             let ocrLines = await recognizeTextLines(from: img)
@@ -1938,38 +1923,16 @@ final class AppStore: ObservableObject {
 
     func askTeacher(problem: ProblemItem, redPenTip: String?, question: String) async -> String {
         let trimmedQ = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiKey = currentUser.hasActivePro ? KeychainHelper.loadApiKey(account: currentUser.id) : ""
-        if !apiKey.isEmpty, !trimmedQ.isEmpty, aiGaugeRemainingPercent > 0 {
-            let tone = personaText(
-                gentle: "優しく丁寧で励ます口調（「〜ですね」「〜してみましょう」）。",
-                cool: "簡潔で論理的な口調（「要点は〜だ」「〜を確認しよう」）。",
-                passionate: "元気で熱い応援口調（「いい質問だぞ！」「その調子！」）。"
-            )
-            let prompt = """
-            あなたは日本の小中学生向け学習アプリ「丸つけ先生」のAI先生です。
-            口調: \(tone)
-            教科: \(problem.subject.rawValue) / 学年: \(problem.grade.rawValue) / 単元: \(problem.unit)
-            問題: \(problem.question)
-            正解: \(problem.answer)
-            解説: \(problem.explanation)
-            赤ペン指摘: \(redPenTip ?? "なし")
-
-            生徒からの質問: \(trimmedQ)
-
-            答えをただ丸写しさせるのではなく、考え方のヒントや途中手順を分かりやすく200字以内で回答してください。
-            """
-            if let aiReply = try? await callGeminiText(prompt: prompt, apiKey: apiKey), !aiReply.isEmpty {
-                consumeAiGauge(2)
-                return aiReply
-            }
+        if !trimmedQ.isEmpty && aiGaugeRemainingPercent > 0 {
+            consumeAiGauge(2)
         }
-
         let prefix = personaText(
             gentle: "いい質問ですね！一緒に確認しましょう。",
             cool: "要点を整理しよう。",
             passionate: "いい質問だぞ！！よくそこに気づいたな！"
         )
-        return "\(prefix)\n「\(problem.unit)」のポイントは『\(problem.hint)』です。\n正解は「\(problem.answer)」になります。\(problem.explanation)"
+        let tipLine = redPenTip.map { "赤ペンのポイント：「\($0)」\n" } ?? ""
+        return "\(prefix)\n\(tipLine)「\(problem.unit)」のカギは『\(problem.hint)』です。\n正解は「\(problem.answer)」になります。\(problem.explanation)"
     }
 
     private func callGeminiText(prompt: String, apiKey: String) async throws -> String {

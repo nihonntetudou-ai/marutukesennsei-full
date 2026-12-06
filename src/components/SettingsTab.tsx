@@ -477,57 +477,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        {/* Gemini API キー（課金プラン限定） */}
+        {/* 自社AIエンジン（APIキー不要） */}
         <div className="border-t border-stone-100 pt-5 space-y-2">
           <h3 className="font-bold text-stone-900 text-sm flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-stone-500" />
-            Gemini AI API キー（プレミアム課金後に解放）
+            <KeyRound className="w-4 h-4 text-emerald-600" />
+            自社AI（文字認識＋赤ペン採点エンジン）
           </h3>
-          {maxDailyProblems <= 5 ? (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2">
-              <p className="text-xs font-bold text-amber-900">
-                🔒 Gemini AI APIはアドバンス（月額¥480）またはプレミアムプランで利用できます。
-              </p>
-              {onOpenPlanModal && (
-                <button
-                  type="button"
-                  onClick={onOpenPlanModal}
-                  className="px-3 py-1.5 rounded-lg bg-[#E63946] text-white text-xs font-bold cursor-pointer"
-                >
-                  プランを見る・開発者コード入力
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              <p className="text-xs text-stone-500">
-                設定されたキーはサーバー側で AES-256-GCM 暗号保護・マスクされ、画面には再表示されません。
-              </p>
-              {settings.hasGeminiApiKey && (
-                <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-                  <span>APIキー設定済み（暗号化保護中）</span>
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, geminiApiKey: '', clearGeminiApiKey: true })}
-                    className="underline text-[#E63946] cursor-pointer"
-                  >
-                    削除
-                  </button>
-                </div>
-              )}
-              <input
-                type="password"
-                value={form.geminiApiKey}
-                onChange={(e) =>
-                  setForm({ ...form, geminiApiKey: e.target.value, clearGeminiApiKey: false })
-                }
-                placeholder={
-                  settings.hasGeminiApiKey ? '新しいキーで上書きする場合のみ入力' : 'AIza...（プレミアム限定）'
-                }
-                className="w-full max-w-md rounded-xl border border-stone-300 px-3 py-2 text-sm block"
-              />
-            </>
-          )}
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-1">
+            <p className="text-xs font-bold text-emerald-900">
+              ✨ 外部APIキーの入力は不要です。丸つけ先生の自社AI（文字・数式認識エンジン）だけで安全・高速に採点できます。
+            </p>
+          </div>
         </div>
 
         <div className="flex justify-end pt-2">

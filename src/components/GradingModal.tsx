@@ -24,7 +24,7 @@ interface GradingModalProps {
   onClose: () => void;
   onSubmitGrade: (
     printId: string,
-    payload: { imageDataUrl?: string; simulatedQuality?: 'auto' | 'messy' }
+    payload: { imageDataUrl?: string; ocrText?: string; simulatedQuality?: 'auto' | 'messy' }
   ) => Promise<void>;
   onOverrideMark: (printId: string, problemId: string, mark: MarkStatus) => Promise<void>;
   onRecheckItem?: (
@@ -52,6 +52,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const [inputMode, setInputMode] = useState<'upload' | 'canvas'>('upload');
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(print.uploadedImageDataUrl);
   const [simulatedQuality, setSimulatedQuality] = useState<'auto' | 'messy'>('auto');
+  const [ocrText, setOcrText] = useState('');
   const [loading, setLoading] = useState(false);
   const [appealOpenId, setAppealOpenId] = useState<string | null>(null);
   const [appealAnswerText, setAppealAnswerText] = useState('');
@@ -177,7 +178,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
         finalImage = canvasRef.current.toDataURL('image/png');
         setImageDataUrl(finalImage);
       }
-      await onSubmitGrade(print.id, { imageDataUrl: finalImage, simulatedQuality });
+      await onSubmitGrade(print.id, {
+        imageDataUrl: finalImage,
+        ocrText: ocrText.trim() || undefined,
+        simulatedQuality,
+      });
     } finally {
       setLoading(false);
     }
@@ -368,42 +373,48 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               </div>
             )}
 
-            {/* AI自動採点パネル */}
+            {/* 自社AI自動採点パネル */}
             <div className="flex flex-col justify-between bg-stone-50 rounded-2xl p-5 border border-stone-200 space-y-4">
               <div className="space-y-3">
                 <h4 className="font-bold text-stone-800 text-sm flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#E63946]" />
-                  AI赤ペン採点コントロール
+                  自社AI 赤ペン採点コントロール
                 </h4>
-                {!hasApiKey ? (
-                  <div className="space-y-2">
-                    <p className="text-xs text-stone-600 leading-relaxed">
-                      現在「ローカル体験モード」です（設定でGemini APIキーを入力すると、手書き文字をAI Visionが直接読み取ります）。
-                    </p>
-                    <div className="space-y-1.5 pt-1">
-                      <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                        <input
-                          type="radio"
-                          checked={simulatedQuality === 'auto'}
-                          onChange={() => setSimulatedQuality('auto')}
-                        />
-                        標準採点（途中式・△ミス分析つき）
-                      </label>
-                      <label className="flex items-center gap-2 text-xs font-medium text-amber-800 cursor-pointer">
-                        <input
-                          type="radio"
-                          checked={simulatedQuality === 'messy'}
-                          onChange={() => setSimulatedQuality('messy')}
-                        />
-                        クセ字・汚い文字でも高速解読して採点（内容が合っていれば○）
-                      </label>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-emerald-700 leading-relaxed">
-                    Gemini Vision AIが有効です。写真や手書きキャンバスの途中式まで読み取って赤ペン添削します。
-                  </p>
-                )}
+                <p className="text-xs text-emerald-700 font-semibold leading-relaxed">
+                  ✨ 自社AI（文字・数式認識＋赤ペン採点エンジン）のみを使用します。外部APIキーは不要です。
+                </p>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-stone-700">
+                    読み取り文字・解答の入力（任意：式や答えを書くと自社AIが1行ずつ検算します）
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={ocrText}
+                    onChange={(e) => setOcrText(e.target.value)}
+                    placeholder={'例：\n7 + 5 = 12\n14 - 6 = 8'}
+                    className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={simulatedQuality === 'auto'}
+                      onChange={() => setSimulatedQuality('auto')}
+                    />
+                    標準採点（途中式・△ミス分析つき）
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium text-amber-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={simulatedQuality === 'messy'}
+                      onChange={() => setSimulatedQuality('messy')}
+                    />
+                    クセ字・丁寧さチェックモード（読みにくい文字を△指摘）
+                  </label>
+                </div>
               </div>
 
               <button
@@ -411,7 +422,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 disabled={loading}
                 className="w-full py-3 rounded-xl bg-[#E63946] text-white font-bold text-sm hover:bg-rose-700 disabled:opacity-50 transition shadow-sm cursor-pointer"
               >
-                {loading ? '赤ペンで丸つけ中...' : '赤ペンで採点する'}
+                {loading ? '自社AIで丸つけ中...' : '自社AIで赤ペン採点する'}
               </button>
             </div>
           </div>
