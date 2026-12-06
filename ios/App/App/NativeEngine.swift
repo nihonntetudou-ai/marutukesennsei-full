@@ -10,20 +10,26 @@ import Vision
 // MARK: - iOS Keychain によるAPIキー暗号保護
 enum KeychainHelper {
     private static let service = "jp.marutsuke.sensei.apikey"
+    private static func fallbackKey(account: String) -> String { "marutsuke_apikey_fallback_\(account)" }
 
     static func saveApiKey(_ key: String, account: String) {
-        let data = Data(key.utf8)
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
-        guard !key.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: fallbackKey(account: account))
+        guard !trimmed.isEmpty else { return }
         var addQuery = query
-        addQuery[kSecValueData as String] = data
+        addQuery[kSecValueData as String] = Data(trimmed.utf8)
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(addQuery as CFDictionary, nil)
+        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        if status != errSecSuccess {
+            // シミュレータ等のKeychain entitlement未設定環境向けフォールバック保存
+            UserDefaults.standard.set(trimmed, forKey: fallbackKey(account: account))
+        }
     }
 
     static func loadApiKey(account: String) -> String {
@@ -36,8 +42,12 @@ enum KeychainHelper {
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
+        if status == errSecSuccess, let data = item as? Data, let str = String(data: data, encoding: .utf8) {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return (UserDefaults.standard.string(forKey: fallbackKey(account: account)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func loadOrCreateMasterKey() -> SymmetricKey {
@@ -712,13 +722,37 @@ final class AppStore: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let candidates = json?["candidates"] as? [[String: Any]]
         let content = candidates?.first?["content"] as? [String: Any]
         let parts = content?["parts"] as? [[String: Any]]
-        let text = parts?.first?["text"] as? String ?? "[]"
+        let text = Self.extractCleanJSON(parts?.first?["text"] as? String ?? "[]")
         return Data(text.utf8)
+    }
+
+    private static func extractCleanJSON(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("```") {
+            s = s.replacingOccurrences(of: #"^```(?:json)?\s*"#, with: "", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"\s*```$"#, with: "", options: .regularExpression)
+            s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let objStart = s.firstIndex(of: "{"), let objEnd = s.lastIndex(of: "}") {
+            if let arrStart = s.firstIndex(of: "["), arrStart < objStart, let arrEnd = s.lastIndex(of: "]") {
+                return String(s[arrStart...arrEnd])
+            }
+            return String(s[objStart...objEnd])
+        }
+        if let arrStart = s.firstIndex(of: "["), let arrEnd = s.lastIndex(of: "]") {
+            return String(s[arrStart...arrEnd])
+        }
+        return s
     }
 
     private func callGeminiCreateAndVerifyWeek(settings: StudySettings, apiKey: String) async throws -> [DailyPrint] {
@@ -1261,17 +1295,25 @@ final class AppStore: ObservableObject {
         let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
 
         // 1. Google Gemini Vision API（APIキー設定＆外部送信同意時：画像に写っている問題そのものを直接認識・採点）
-        if !apiKey.isEmpty && settings.externalAiConsentGranted && aiGaugeRemainingPercent > 0,
-           let aiRes = try? await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey),
-           !aiRes.results.isEmpty
-        {
-            consumeAiGauge(8)
-            target.gradingResults = aiRes.results
-            target.marginComment = aiRes.marginComment
-            target.redPenAnnotations = aiRes.annotations
-            let circles = aiRes.results.filter { $0.mark == .circle }.count
-            target.hanamaruEarned = Double(circles) / Double(aiRes.results.count) >= 0.8
-        } else {
+        var usedGemini = false
+        if !apiKey.isEmpty && settings.externalAiConsentGranted && aiGaugeRemainingPercent > 0 {
+            do {
+                let aiRes = try await callGeminiVisionGrade(print: target, jpegData: img, apiKey: apiKey)
+                if !aiRes.results.isEmpty {
+                    consumeAiGauge(8)
+                    target.gradingResults = aiRes.results
+                    target.marginComment = aiRes.marginComment
+                    target.redPenAnnotations = aiRes.annotations
+                    let circles = aiRes.results.filter { $0.mark == .circle }.count
+                    target.hanamaruEarned = Double(circles) / Double(aiRes.results.count) >= 0.8
+                    usedGemini = true
+                    showToast("Gemini AIで採点しました！")
+                }
+            } catch {
+                showToast("Gemini APIエラー: \(error.localizedDescription)（端末内OCRで続行）")
+            }
+        }
+        if !usedGemini {
             // 2. フォールバック：オンデバイス Apple Vision OCR ＋ 自社数式・語句採点エンジン
             if aiGaugeRemainingPercent > 0 {
                 consumeAiGauge(5)
@@ -2217,27 +2259,33 @@ final class AppStore: ObservableObject {
         struct Item: Decodable {
             let problemId: String?
             let detectedQuestion: String?
-            let mark: String
-            let studentAnswerRead: String
-            let reason: String
+            let mark: String?
+            let studentAnswerRead: String?
+            let reason: String?
             let mistakeTag: String?
             let redPenTip: String?
         }
         let matchesReferencePrint: Bool?
         let marginComment: String?
-        let results: [Item]
+        let results: [Item]?
     }
 
     private func normalizedJPEGForAPI(_ rawData: Data) -> Data {
         guard let img = UIImage(data: rawData) else { return rawData }
-        if img.imageOrientation == .up, let direct = img.jpegData(compressionQuality: 0.85) {
+        let maxSide: CGFloat = 1600
+        let longest = max(img.size.width, img.size.height)
+        let scaleFactor = longest > maxSide ? (maxSide / longest) : 1.0
+        let targetSize = CGSize(width: round(img.size.width * scaleFactor), height: round(img.size.height * scaleFactor))
+        if img.imageOrientation == .up && scaleFactor == 1.0, let direct = img.jpegData(compressionQuality: 0.8) {
             return direct
         }
-        let renderer = UIGraphicsImageRenderer(size: img.size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let upright = renderer.image { _ in
-            img.draw(in: CGRect(origin: .zero, size: img.size))
+            img.draw(in: CGRect(origin: .zero, size: targetSize))
         }
-        return upright.jpegData(compressionQuality: 0.85) ?? rawData
+        return upright.jpegData(compressionQuality: 0.8) ?? rawData
     }
 
     private func callGeminiVisionGrade(
@@ -2285,49 +2333,62 @@ final class AppStore: ObservableObject {
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let candidates = json?["candidates"] as? [[String: Any]]
         let content = candidates?.first?["content"] as? [String: Any]
         let parts = content?["parts"] as? [[String: Any]]
-        let text = parts?.first?["text"] as? String ?? ""
-        let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(text.utf8))
+        let rawText = parts?.first?["text"] as? String ?? ""
+        let cleanText = Self.extractCleanJSON(rawText)
+        let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(cleanText.utf8))
+        let rawItems = decoded.results ?? []
 
         let hasExactReferenceMatch = decoded.matchesReferencePrint == true &&
-            decoded.results.contains { r in print.problems.contains { $0.id == r.problemId } }
+            rawItems.contains { r in print.problems.contains { $0.id == r.problemId } }
 
         let mapped: [GradingResultItem]
         if !hasExactReferenceMatch {
-            mapped = decoded.results.enumerated().map { idx, it in
-                let m: MarkStatus = it.mark == "○" ? .circle : (it.mark == "△" ? .triangle : .cross)
+            mapped = rawItems.enumerated().map { idx, it in
+                let mkStr = it.mark ?? "△"
+                let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
                 let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+                let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
+                let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
                 return GradingResultItem(
                     problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
                     detectedQuestion: it.detectedQuestion,
                     mark: m,
-                    studentAnswerRead: it.studentAnswerRead,
-                    reason: it.reason,
+                    studentAnswerRead: ansRead,
+                    reason: rsn,
                     isHandwritingIssue: false,
                     mistakeTag: m == .circle ? nil : tag,
-                    redPenTip: it.redPenTip ?? it.reason
+                    redPenTip: it.redPenTip ?? rsn
                 )
             }
         } else {
             mapped = print.problems.enumerated().map { idx, prob in
-                let matched = decoded.results.first(where: { $0.problemId == prob.id })
-                    ?? (idx < decoded.results.count ? decoded.results[idx] : nil)
+                let matched = rawItems.first(where: { $0.problemId == prob.id })
+                    ?? (idx < rawItems.count ? rawItems[idx] : nil)
                 if let it = matched {
-                    let m: MarkStatus = it.mark == "○" ? .circle : (it.mark == "△" ? .triangle : .cross)
+                    let mkStr = it.mark ?? "△"
+                    let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
                     let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
+                    let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
+                    let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
                     return GradingResultItem(
                         problemId: prob.id,
                         detectedQuestion: it.detectedQuestion ?? prob.question,
                         mark: m,
-                        studentAnswerRead: it.studentAnswerRead,
-                        reason: it.reason,
+                        studentAnswerRead: ansRead,
+                        reason: rsn,
                         isHandwritingIssue: false,
                         mistakeTag: m == .circle ? nil : tag,
-                        redPenTip: it.redPenTip ?? it.reason
+                        redPenTip: it.redPenTip ?? rsn
                     )
                 }
                 return GradingResultItem(

@@ -81,17 +81,17 @@ function formatPersonaComment(personaKey, type, context = {}) {
   return '';
 }
 
-async function callGemini({ apiKey, parts, jsonMode = false, temperature = 0.25 }) {
-  const key = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+async function callGemini(apiKey, parts, expectJson = false, fastMode = false) {
+  const key = (typeof apiKey === 'string' ? apiKey : process.env.GEMINI_API_KEY || '').trim();
   if (!key) {
     throw new Error('GEMINI_API_KEY_NOT_SET');
   }
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const generationConfig = {
-    temperature,
+    temperature: fastMode ? 0.2 : 0.3,
     thinkingConfig: { thinkingBudget: 0 },
   };
-  if (jsonMode) {
+  if (expectJson) {
     generationConfig.responseMimeType = 'application/json';
   }
   const resp = await fetch(url, {
@@ -114,7 +114,7 @@ async function callGemini({ apiKey, parts, jsonMode = false, temperature = 0.25 
   if (!text) {
     throw new Error('Empty response from Gemini API');
   }
-  return text;
+  return expectJson ? safeParseGeminiJson(text) : text;
 }
 
 function parseDataUrl(dataUrl) {
@@ -666,6 +666,76 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
 export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, settings, simulatedQuality }) {
   const parsedImg = parseDataUrl(imageDataUrl);
   const personaKey = settings?.teacherPersona || 'gentle';
+  const apiKey = (settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+
+  if (apiKey && parsedImg) {
+    try {
+      const qList = (print?.problems || [])
+        .map((p, i) => `Q${i + 1} (id:${p.id}) 問題:${p.question} 正解:${p.answer}`)
+        .join('\n');
+      const prompt = `最重要ルール：アップロードされた画像は「参考プリント」とは別の問題（学校のプリント・市販ドリル・自由手書き）である可能性が高いです。
+1. まず画像内に実際に書かれている問題・計算式・文章・生徒の解答をそのまま正確に読み取ってください。
+2. 画像内の問題が下の参考プリントと明らかに同じ問題である場合のみ matchesReferencePrint を true にし、該当 problemId を使ってください。
+3. それ以外（別の問題・ノート・手書き）の場合は、絶対に参考プリントの問題へすり替えず、matchesReferencePrint を false にして、画像に書かれている各問題を1問ずつ detectedQuestion に記載し、正誤（○/△/×）と赤ペン解説を返してください。
+
+【参考：選択中プリント】
+${qList}
+
+JSON形式: {"matchesReferencePrint":false,"handwritingQuality":"良好","layoutDiagnosis":"所見","overallComment":"全体講評","marginComment":"一言","results":[{"problemId":"img-0","detectedSubject":"算数・数学","detectedQuestion":"画像に書かれた問題文","mark":"○|△|×","studentAnswerRead":"読み取った解答","reason":"採点理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}`;
+      const aiRes = await callGemini(
+        apiKey,
+        [
+          { text: prompt },
+          { inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data } },
+        ],
+        true,
+        true
+      );
+      const rawResults = Array.isArray(aiRes?.results) ? aiRes.results : [];
+      if (rawResults.length > 0) {
+        const refIds = new Set((print?.problems || []).map((p) => p.id));
+        const hasExactMatch = aiRes.matchesReferencePrint === true && rawResults.some((r) => refIds.has(r.problemId));
+        const mapped = rawResults.map((r, idx) => {
+          const mark = r.mark === '○' || r.mark === '◯' ? '○' : r.mark === '△' ? '△' : '×';
+          return {
+            problemId: hasExactMatch && refIds.has(r.problemId) ? r.problemId : `img-${idx}-${Date.now()}`,
+            detectedSubject: r.detectedSubject || '算数・数学',
+            detectedQuestion: r.detectedQuestion || '画像から読み取った問題',
+            mark,
+            studentAnswerRead: r.studentAnswerRead || '（解読結果）',
+            reason: r.reason || (mark === '○' ? '正解です！' : '解き方を見直しましょう'),
+            isHandwritingIssue: false,
+            mistakeTag: mark === '○' ? undefined : r.mistakeTag || '計算ミス',
+            redPenTip: r.redPenTip || r.reason || '確認しよう',
+          };
+        });
+        const circles = mapped.filter((r) => r.mark === '○').length;
+        const acc = Math.round((circles / mapped.length) * 100);
+        return {
+          source: 'gemini',
+          hanamaruEarned: acc >= 80,
+          handwritingQuality: aiRes.handwritingQuality || '良好（Gemini AI）',
+          layoutDiagnosis: aiRes.layoutDiagnosis || `Gemini AIが${mapped.length}問を解析・採点しました（正答率${acc}%）。`,
+          overallComment: aiRes.overallComment || buildPersonaComment(personaKey, 'margin', { accuracy: acc }),
+          marginComment: aiRes.marginComment || buildPersonaComment(personaKey, 'margin', { accuracy: acc }),
+          redPenAnnotations: mapped
+            .filter((r) => r.mark !== '○')
+            .slice(0, 3)
+            .map((r, i) => ({
+              id: `ai-pin-${i}`,
+              problemId: r.problemId,
+              xRatio: 0.3 + i * 0.2,
+              yRatio: 0.3 + i * 0.2,
+              label: r.mark === '△' ? '△ 惜しい' : '× 見直し',
+              comment: r.redPenTip,
+            })),
+          results: mapped,
+        };
+      }
+    } catch (err) {
+      console.error('[Gemini gradeUploadedPrint fallback]', err?.message || err);
+    }
+  }
 
   if (ocrText && String(ocrText).trim()) {
     const ocrResult = gradeOcrLinesInHouse(ocrText, print, personaKey);

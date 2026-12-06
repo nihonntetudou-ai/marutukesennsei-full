@@ -591,23 +591,44 @@ struct SettingsAndPlanTabView: View {
             Toggle("外部AI（Google Gemini API）への送信に同意する", isOn: $draft.externalAiConsentGranted)
                 .font(.caption.bold())
                 .tint(Color.redPen)
+                .onChange(of: draft.externalAiConsentGranted) { _, newVal in
+                    store.settings.externalAiConsentGranted = newVal
+                    store.save()
+                }
 
             Text("送信先：Google LLC（Gemini API）／送信内容：撮影した問題画像・手書き文字・質問文／利用目的：AIによる文字認識・採点・問題作成・解説生成のみに使用します。未同意・キー未設定時は端末内（Apple Vision）のみで動作します。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
             if draft.externalAiConsentGranted {
-                SecureField(
-                    store.hasGeminiApiKey ? "Gemini APIキー（保存済み・変更時のみ入力）" : "Gemini APIキーを入力（AIza...）",
-                    text: $apiKeyInput
-                )
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                HStack(spacing: 8) {
+                    SecureField(
+                        store.hasGeminiApiKey ? "Gemini APIキー（保存済み・変更時のみ入力）" : "Gemini APIキーを入力（AIza...）",
+                        text: $apiKeyInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                    Button("保存") {
+                        let trimmed = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            store.showToast("APIキーを入力してください")
+                            return
+                        }
+                        store.updateSettings(draft, newApiKey: trimmed, clearKey: false)
+                        apiKeyInput = ""
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.redPen, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(.white)
+                }
 
                 if store.hasGeminiApiKey {
                     HStack {
-                        Label("APIキーはiOS Keychainで暗号化保存済み", systemImage: "checkmark.seal.fill")
+                        Label("Gemini APIキー保存済み（採点・作問で有効）", systemImage: "checkmark.seal.fill")
                             .font(.caption2.bold())
                             .foregroundStyle(.green)
                         Spacer()

@@ -737,6 +737,40 @@ struct GradingSheetView: View {
                         Text("写真や手書きに書かれた文字・計算式をそのまま認識して採点します（\(latestPrint.title)と一致する場合のみ自動照合）。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+
+                        HStack(spacing: 6) {
+                            if store.hasGeminiApiKey && store.settings.externalAiConsentGranted {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(.green)
+                                Text("Gemini API 有効（画像そのまま高精度採点）")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.green)
+                            } else if store.hasGeminiApiKey && !store.settings.externalAiConsentGranted {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text("Gemini APIキー登録済み（送信同意をオンにすると有効）")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                                Button("同意して有効化") {
+                                    store.settings.externalAiConsentGranted = true
+                                    store.save()
+                                    store.showToast("Gemini API送信に同意しました")
+                                }
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.redPen, in: Capsule())
+                                .foregroundStyle(.white)
+                            } else {
+                                Image(systemName: "cpu")
+                                    .foregroundStyle(.secondary)
+                                Text("オンデバイスVision採点（設定タブでGemini APIキーを登録可）")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
 
                     // 選択中プリントの参照用リスト（別の写真でもすり替えずそのまま認識採点します）
@@ -920,24 +954,26 @@ struct GradingSheetView: View {
                             .frame(width: geo.size.width, height: 230)
                             .clipShape(RoundedRectangle(cornerRadius: 14))
 
-                        ForEach(latestPrint.redPenAnnotations ?? []) { pin in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pin.label)
-                                    .font(.caption2.weight(.black))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.redPen, in: Capsule())
-                                    .foregroundStyle(.white)
-                                Text(pin.comment)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .padding(4)
-                                    .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
-                                    .foregroundStyle(Color.redPen)
+                        if selectedImageData == nil {
+                            ForEach(latestPrint.redPenAnnotations ?? []) { pin in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pin.label)
+                                        .font(.caption2.weight(.black))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.redPen, in: Capsule())
+                                        .foregroundStyle(.white)
+                                    Text(pin.comment)
+                                        .font(.system(size: 10, weight: .bold))
+                                        .padding(4)
+                                        .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+                                        .foregroundStyle(Color.redPen)
+                                }
+                                .position(
+                                    x: max(60, min(geo.size.width - 60, geo.size.width * pin.xRatio)),
+                                    y: max(30, min(200, 230 * pin.yRatio))
+                                )
                             }
-                            .position(
-                                x: max(60, min(geo.size.width - 60, geo.size.width * pin.xRatio)),
-                                y: max(30, min(200, 230 * pin.yRatio))
-                            )
                         }
                     }
                 }
