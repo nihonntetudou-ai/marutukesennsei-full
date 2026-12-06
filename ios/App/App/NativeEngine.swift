@@ -736,7 +736,11 @@ final class AppStore: ObservableObject {
         let candidates = json?["candidates"] as? [[String: Any]]
         let content = candidates?.first?["content"] as? [String: Any]
         let parts = content?["parts"] as? [[String: Any]]
-        let text = Self.extractCleanJSON(parts?.first?["text"] as? String ?? "[]")
+        let nonThought = (parts ?? []).compactMap { p -> String? in
+            if (p["thought"] as? Bool) == true { return nil }
+            return p["text"] as? String
+        }.joined(separator: "\n")
+        let text = Self.extractCleanJSON(nonThought.isEmpty ? "[]" : nonThought)
         return Data(text.utf8)
     }
 
@@ -1978,7 +1982,10 @@ final class AppStore: ObservableObject {
         let candidates = json?["candidates"] as? [[String: Any]]
         let content = candidates?.first?["content"] as? [String: Any]
         let parts = content?["parts"] as? [[String: Any]]
-        let text = parts?.first?["text"] as? String ?? ""
+        let text = (parts ?? []).compactMap { p -> String? in
+            if (p["thought"] as? Bool) == true { return nil }
+            return p["text"] as? String
+        }.joined(separator: "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -2011,28 +2018,93 @@ final class AppStore: ObservableObject {
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
                     let observations = req.results as? [VNRecognizedTextObservation] ?? []
-                    // 上から下・左から右の読み順で同じ行（問題とその右横の解答箱など）を1行にまとめる
-                    let sorted = observations.sorted { a, b in
-                        if abs(a.boundingBox.midY - b.boundingBox.midY) > 0.025 {
-                            return a.boundingBox.midY > b.boundingBox.midY
-                        }
-                        return a.boundingBox.minX < b.boundingBox.minX
+                    struct OCRBox {
+                        let text: String
+                        let minX: CGFloat
+                        let midX: CGFloat
+                        let midY: CGFloat
+                        let width: CGFloat
+                        let height: CGFloat
                     }
-                    var rows: [[VNRecognizedTextObservation]] = []
-                    for obs in sorted {
+                    var boxes: [OCRBox] = observations.compactMap { obs in
+                        guard let str = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !str.isEmpty else { return nil }
+                        let b = obs.boundingBox
+                        return OCRBox(text: str, minX: b.minX, midX: b.midX, midY: b.midY, width: b.width, height: b.height)
+                    }
+
+                    // 縦書き分数（分子が上・分母がすぐ下にある整数ペア）を空間位置から (分子/分母) として自動復元
+                    let intRegex = try? NSRegularExpression(pattern: #"^\d{1,3}$"#)
+                    let isSmallInt: (String) -> Bool = { s in
+                        let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
+                        guard let r = intRegex else { return false }
+                        return r.firstMatch(in: half, range: NSRange(location: 0, length: (half as NSString).length)) != nil
+                    }
+                    var used = Set<Int>()
+                    var mergedBoxes: [OCRBox] = []
+                    for i in 0..<boxes.count {
+                        if used.contains(i) { continue }
+                        let top = boxes[i]
+                        if isSmallInt(top.text) {
+                            var bestJ: Int?
+                            var bestDist: CGFloat = 999
+                            for j in 0..<boxes.count where j != i && !used.contains(j) {
+                                let bot = boxes[j]
+                                guard isSmallInt(bot.text) else { continue }
+                                let dx = abs(top.midX - bot.midX)
+                                let dy = top.midY - bot.midY
+                                if dx <= max(0.032, max(top.width, bot.width) * 0.9),
+                                   dy > 0.008,
+                                   dy <= max(0.07, (top.height + bot.height) * 1.6),
+                                   dy < bestDist
+                                {
+                                    bestDist = dy
+                                    bestJ = j
+                                }
+                            }
+                            if let j = bestJ {
+                                let bot = boxes[j]
+                                used.insert(i)
+                                used.insert(j)
+                                let nHalf = top.text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? top.text
+                                let dHalf = bot.text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? bot.text
+                                mergedBoxes.append(OCRBox(
+                                    text: "(\(nHalf)/\(dHalf))",
+                                    minX: min(top.minX, bot.minX),
+                                    midX: (top.midX + bot.midX) / 2,
+                                    midY: (top.midY + bot.midY) / 2,
+                                    width: max(top.width, bot.width),
+                                    height: top.height + bot.height
+                                ))
+                                continue
+                            }
+                        }
+                        used.insert(i)
+                        mergedBoxes.append(top)
+                    }
+
+                    // 上から下・左から右の読み順で同じ行（問題とその右横の解答箱・分数式など）を1行にまとめる
+                    let sorted = mergedBoxes.sorted { a, b in
+                        if abs(a.midY - b.midY) > 0.03 {
+                            return a.midY > b.midY
+                        }
+                        return a.minX < b.minX
+                    }
+                    var rows: [[OCRBox]] = []
+                    for box in sorted {
                         if let lastRow = rows.last,
                            let ref = lastRow.first,
-                           abs(obs.boundingBox.midY - ref.boundingBox.midY) <= 0.025
+                           abs(box.midY - ref.midY) <= 0.03
                         {
-                            rows[rows.count - 1].append(obs)
+                            rows[rows.count - 1].append(box)
                         } else {
-                            rows.append([obs])
+                            rows.append([box])
                         }
                     }
                     let lines: [String] = rows.compactMap { row in
                         let joined = row
-                            .sorted { $0.boundingBox.minX < $1.boundingBox.minX }
-                            .compactMap { $0.topCandidates(1).first?.string }
+                            .sorted { $0.minX < $1.minX }
+                            .map(\.text)
                             .joined(separator: "  ")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         return joined.isEmpty ? nil : joined
@@ -2448,6 +2520,47 @@ final class AppStore: ObservableObject {
                 ))
             }
         }
+        if out.isEmpty {
+            // 角度図形問題（例：60°, 70°, 50° / 90°, 35°, 55° / 125°, 55° など）の角度合計チェック
+            let joinedRaw = lines.joined(separator: " ")
+            if joinedRaw.contains("°") || joinedRaw.contains("度") || joinedRaw.contains("角") || joinedRaw.contains("∠") {
+                if let degRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)\s*(?:°|度)"#) {
+                    let halfAll = joinedRaw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? joinedRaw
+                    let nsAll = halfAll as NSString
+                    let degMatches = degRegex.matches(in: halfAll, range: NSRange(location: 0, length: nsAll.length))
+                    let angles = degMatches.compactMap { Double(nsAll.substring(with: $0.range(at: 1))) }.filter { $0 > 0 && $0 < 360 }
+                    if angles.count >= 2 && angles.count <= 5 {
+                        let sum = angles.reduce(0, +)
+                        let angleStr = angles.map { "\(formatMathNumber($0))°" }.joined(separator: "・")
+                        if abs(sum - 180) < 0.01 || abs(sum - 90) < 0.01 || abs(sum - 360) < 0.01 {
+                            let targetSum = formatMathNumber(sum)
+                            out.append(GradingResultItem(
+                                problemId: "ocr-angle-0",
+                                detectedQuestion: "角度の問題（読み取った角度：\(angleStr)）",
+                                mark: .circle,
+                                studentAnswerRead: angleStr,
+                                reason: "読み取った角度の合計がちょうど \(targetSum)°（\(sum == 90 ? "直角" : (sum == 180 ? "三角形の内角の和・直線" : "四角形の内角の和・1周"))）になっています！◯です！",
+                                isHandwritingIssue: false,
+                                mistakeTag: nil,
+                                redPenTip: "角度の合計 \(targetSum)° バッチリ！"
+                            ))
+                        } else if angles.count == 2 && sum < 180 {
+                            let rem = formatMathNumber(180 - sum)
+                            out.append(GradingResultItem(
+                                problemId: "ocr-angle-0",
+                                detectedQuestion: "角度の問題（読み取った角度：\(angleStr)）",
+                                mark: .triangle,
+                                studentAnswerRead: angleStr,
+                                reason: "角度（\(angleStr)）を読み取りました。三角形の内角の和（180°）を使う場合は残りの角は \(rem)° です。図形の詳細な目視採点は設定タブでGemini APIを有効にするとさらに高精度になります。",
+                                isHandwritingIssue: false,
+                                mistakeTag: .knowledge,
+                                redPenTip: "180° − (\(angleStr)) = \(rem)°"
+                            ))
+                        }
+                    }
+                }
+            }
+        }
         return out
     }
 
@@ -2649,14 +2762,20 @@ final class AppStore: ObservableObject {
         let candidates = json?["candidates"] as? [[String: Any]]
         let content = candidates?.first?["content"] as? [String: Any]
         let parts = content?["parts"] as? [[String: Any]]
-        let rawText = parts?.first?["text"] as? String ?? ""
+        // thinkingBudget > 0 の場合 parts[0] が thought: true になるため、思考パートを除外して本体JSONを取得する
+        let nonThoughtTexts = (parts ?? []).compactMap { part -> String? in
+            if (part["thought"] as? Bool) == true { return nil }
+            return part["text"] as? String
+        }
+        let rawText = nonThoughtTexts.joined(separator: "\n")
         let cleanText = Self.extractCleanJSON(rawText)
         let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(cleanText.utf8))
         let rawItems = decoded.results ?? []
 
         let mapped: [GradingResultItem] = rawItems.enumerated().map { idx, it in
-            let mkStr = it.mark ?? "△"
-            let m: MarkStatus = (mkStr == "○" || mkStr == "◯") ? .circle : (mkStr == "△" ? .triangle : .cross)
+            let mkStr = (it.mark ?? "△").trimmingCharacters(in: .whitespacesAndNewlines)
+            let m: MarkStatus = (["○", "◯", "〇", "O", "o", "正解", "✓"].contains(mkStr)) ? .circle
+                : (["△", "▲", "惜しい"].contains(mkStr) ? .triangle : .cross)
             let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
             let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
             let rsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")

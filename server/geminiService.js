@@ -111,7 +111,12 @@ async function callGemini(apiKey, parts, expectJson = false, fastMode = false) {
     throw new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
   }
   const data = await resp.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const rawParts = data?.candidates?.[0]?.content?.parts || [];
+  const text = rawParts
+    .filter((p) => p && !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
   if (!text) {
     throw new Error('Empty response from Gemini API');
   }
