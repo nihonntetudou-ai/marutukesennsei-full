@@ -719,15 +719,15 @@ struct GradingSheetView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(latestPrint.title)
+                        Text("写真・手書きのAI直接採点")
                             .font(.headline.bold())
-                        Text("汚い文字・急いで書いたクセ字・斜めの写真でも、文脈から爆速で解読して赤ペン添削します。")
+                        Text("写真や手書きに書かれた文字・計算式をそのまま認識して採点します（\(latestPrint.title)と一致する場合のみ自動照合）。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
-                    // 採点対象の問題リストをその場で確認できるように表示
-                    DisclosureGroup("採点する問題を確認する（全 \(latestPrint.problems.count) 問）") {
+                    // 選択中プリントの参照用リスト（別の写真でもすり替えずそのまま認識採点します）
+                    DisclosureGroup("参考：選択中のプリント問題（\(latestPrint.title)・全 \(latestPrint.problems.count) 問）") {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(Array(latestPrint.problems.prefix(15).enumerated()), id: \.element.id) { idx, prob in
                                 VStack(alignment: .leading, spacing: 2) {
@@ -745,7 +745,7 @@ struct GradingSheetView: View {
                         }
                         .padding(.top, 6)
                     }
-                    .font(.subheadline.bold())
+                    .font(.caption.bold())
                     .padding(12)
                     .officialGlassCard(cornerRadius: 14)
 

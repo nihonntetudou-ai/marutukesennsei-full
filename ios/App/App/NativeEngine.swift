@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageIO
 import Security
 import SwiftUI
 import UIKit
@@ -1127,12 +1128,10 @@ final class AppStore: ObservableObject {
             // 画像内に計算式・問題が書かれていれば、今日のプリントと決めつけずその式を直接採点する
             let detectedMathResults = evaluateMathLines(ocrLines)
             let matchesSelectedPrint = target.problems.contains { prob in
-                let key = prob.unit.replacingOccurrences(of: "【学校連動】", with: "")
-                let qHead = String(prob.question.components(separatedBy: .newlines).first ?? "").prefix(8)
-                return !ocrJoined.isEmpty && (
-                    (qHead.count >= 6 && ocrJoined.contains(qHead)) ||
-                    (key.count >= 3 && ocrJoined.contains(key))
-                )
+                let qHead = String(prob.question.components(separatedBy: .newlines).first ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefix = String(qHead.prefix(10))
+                return !ocrJoined.isEmpty && prefix.count >= 8 && ocrJoined.contains(prefix)
             }
 
             if !detectedMathResults.isEmpty && !matchesSelectedPrint {
@@ -1173,21 +1172,25 @@ final class AppStore: ObservableObject {
                 target.marginComment = "画像から文字を読み取れませんでした（別問題にはすり替えません）"
                 target.redPenAnnotations = []
             } else if !matchesSelectedPrint {
-                // 画像に文字は写っているが今日のプリントとは無関係な別問題の場合、今日のプリントに当てはめない
-                target.gradingResults = [
+                // 画像に文字は写っているが今日のプリントとは無関係な別問題の場合、今日のプリントに当てはめず各行をそのまま表示
+                let meaningfulLines = ocrLines
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .prefix(10)
+                target.gradingResults = meaningfulLines.enumerated().map { idx, line in
                     GradingResultItem(
-                        problemId: "ocr-other-0",
-                        detectedQuestion: ocrLines.prefix(4).joined(separator: " / "),
+                        problemId: "ocr-other-\(idx)",
+                        detectedQuestion: line,
                         mark: .triangle,
-                        studentAnswerRead: ocrJoined,
-                        reason: "選択中のプリントとは別の内容を画像から読み取りました（他の問題にはすり替えません）。認識文字：「\(ocrLines.prefix(3).joined(separator: " / "))」。計算式（例: 12×4=48）はそのまま自動で○×検算します。",
+                        studentAnswerRead: line,
+                        reason: "画像から「\(line)」を読み取りました（選択中のプリントとは別問題のためすり替えずそのまま表示しています）。計算式は「式 = 答え」の形で自動○×採点します。",
                         isHandwritingIssue: false,
                         mistakeTag: .knowledge,
-                        redPenTip: "画像内の別問題を読み取りました"
+                        redPenTip: "画像から読み取り済み"
                     )
-                ]
+                }
                 target.hanamaruEarned = false
-                target.marginComment = "画像から別の問題を読み取りました（今日のプリントとは別問題）"
+                target.marginComment = "画像内の\(meaningfulLines.count)行を読み取りました（選択中のプリントとは別問題）"
                 target.redPenAnnotations = []
             } else {
                 // 実際に画像内に選択中プリントの文字・答えが含まれている場合のみ、読み取れた問題だけを厳密に照合
@@ -1793,6 +1796,19 @@ final class AppStore: ObservableObject {
 
     private func recognizeTextLines(from imageData: Data) async -> [String] {
         guard let uiImage = UIImage(data: imageData), let cgImage = uiImage.cgImage else { return [] }
+        let cgOrientation: CGImagePropertyOrientation = {
+            switch uiImage.imageOrientation {
+            case .up: return .up
+            case .down: return .down
+            case .left: return .left
+            case .right: return .right
+            case .upMirrored: return .upMirrored
+            case .downMirrored: return .downMirrored
+            case .leftMirrored: return .leftMirrored
+            case .rightMirrored: return .rightMirrored
+            @unknown default: return .up
+            }
+        }()
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
@@ -1802,8 +1818,8 @@ final class AppStore: ObservableObject {
                 }
                 request.recognitionLevel = .accurate
                 request.recognitionLanguages = ["ja-JP", "en-US"]
-                request.usesLanguageCorrection = true
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                request.usesLanguageCorrection = false
+                let handler = VNImageRequestHandler(cgImage: cgImage, orientation: cgOrientation, options: [:])
                 do {
                     try handler.perform([request])
                 } catch {
@@ -1815,11 +1831,11 @@ final class AppStore: ObservableObject {
 
     private func evaluateMathLines(_ lines: [String]) -> [GradingResultItem] {
         var out: [GradingResultItem] = []
-        let fullExprPattern = #"(-?\d+(?:\.\d+)?)\s*([+\-×*÷/])\s*(-?\d+(?:\.\d+)?)\s*=\s*(-?\d+(?:\.\d+)?)"#
-        let lhsPattern = #"(-?\d+(?:\.\d+)?)\s*([+\-×*÷/])\s*(-?\d+(?:\.\d+)?)\s*$"#
+        let fullExprPattern = #"([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=\s*(-?\d+(?:\.\d+)?)"#
+        let lhsOnlyPattern = #"^\s*([()0-9.\s+\-*/]+[+\-*/][()0-9.\s+\-*/]*)\s*=?\s*$"#
         let numOnlyPattern = #"^\s*=?\s*(-?\d+(?:\.\d+)?)\s*$"#
         guard let fullRegex = try? NSRegularExpression(pattern: fullExprPattern),
-              let lhsRegex = try? NSRegularExpression(pattern: lhsPattern),
+              let lhsRegex = try? NSRegularExpression(pattern: lhsOnlyPattern),
               let numRegex = try? NSRegularExpression(pattern: numOnlyPattern)
         else { return [] }
 
@@ -1830,77 +1846,164 @@ final class AppStore: ObservableObject {
                 with: "",
                 options: .regularExpression
             )
-            return stripped
+            var s = stripped
                 .replacingOccurrences(of: "＋", with: "+")
                 .replacingOccurrences(of: "－", with: "-")
                 .replacingOccurrences(of: "−", with: "-")
+                .replacingOccurrences(of: "–", with: "-")
+                .replacingOccurrences(of: "—", with: "-")
                 .replacingOccurrences(of: "＝", with: "=")
-                .replacingOccurrences(of: "x", with: "×")
-                .replacingOccurrences(of: "X", with: "×")
-                .replacingOccurrences(of: "✕", with: "×")
+                .replacingOccurrences(of: "×", with: "*")
+                .replacingOccurrences(of: "✕", with: "*")
+                .replacingOccurrences(of: "✖", with: "*")
+                .replacingOccurrences(of: "÷", with: "/")
+            s = s.replacingOccurrences(
+                of: #"(?<=\d|\))\s*[xX・]\s*(?=\d|\()"#,
+                with: " * ",
+                options: .regularExpression
+            )
+            return s
         }
 
         let normLines = lines.map(normalize)
+        var consumedIndices = Set<Int>()
         for (idx, line) in normLines.enumerated() {
+            if consumedIndices.contains(idx) { continue }
             let ns = line as NSString
             let matches = fullRegex.matches(in: line, range: NSRange(location: 0, length: ns.length))
             if !matches.isEmpty {
                 for m in matches {
-                    guard m.numberOfRanges == 5,
-                          let a = Double(ns.substring(with: m.range(at: 1))),
-                          let b = Double(ns.substring(with: m.range(at: 3))),
-                          let ans = Double(ns.substring(with: m.range(at: 4)))
-                    else { continue }
-                    let op = ns.substring(with: m.range(at: 2))
-                    if let item = makeMathResult(id: "ocr-\(idx)-\(out.count)", aStr: ns.substring(with: m.range(at: 1)), a: a, op: op, bStr: ns.substring(with: m.range(at: 3)), b: b, ansStr: ns.substring(with: m.range(at: 4)), ans: ans) {
-                        out.append(item)
-                    }
+                    guard m.numberOfRanges == 3 else { continue }
+                    let exprRaw = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let ansStr = ns.substring(with: m.range(at: 2))
+                    guard let expected = evalArithmeticExpr(exprRaw), let ans = Double(ansStr) else { continue }
+                    out.append(makeEvaluatedMathResult(id: "ocr-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
                 }
-            } else if idx + 1 < normLines.count {
-                // 「14 × 5」の次の行に「70」と書かれているパターンにも対応
-                if let lm = lhsRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
-                   let nm = numRegex.firstMatch(in: normLines[idx + 1], range: NSRange(location: 0, length: (normLines[idx + 1] as NSString).length)),
-                   let a = Double(ns.substring(with: lm.range(at: 1))),
-                   let b = Double(ns.substring(with: lm.range(at: 3))),
-                   let ans = Double((normLines[idx + 1] as NSString).substring(with: nm.range(at: 1)))
+            } else if let lm = lhsRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                let exprRaw = ns.substring(with: lm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let expected = evalArithmeticExpr(exprRaw) else { continue }
+                if idx + 1 < normLines.count,
+                   let nm = numRegex.firstMatch(in: normLines[idx + 1], range: NSRange(location: 0, length: (normLines[idx + 1] as NSString).length))
                 {
-                    let op = ns.substring(with: lm.range(at: 2))
                     let ansStr = (normLines[idx + 1] as NSString).substring(with: nm.range(at: 1))
-                    if let item = makeMathResult(id: "ocr-\(idx)-\(out.count)", aStr: ns.substring(with: lm.range(at: 1)), a: a, op: op, bStr: ns.substring(with: lm.range(at: 3)), b: b, ansStr: ansStr, ans: ans) {
-                        out.append(item)
+                    if let ans = Double(ansStr) {
+                        consumedIndices.insert(idx + 1)
+                        out.append(makeEvaluatedMathResult(id: "ocr-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
+                        continue
                     }
                 }
+                let expStr = formatMathNumber(expected)
+                out.append(GradingResultItem(
+                    problemId: "ocr-\(idx)-\(out.count)",
+                    detectedQuestion: "\(prettyMathExpr(exprRaw)) = ?",
+                    mark: .triangle,
+                    studentAnswerRead: "（答えの記入が見つかりません）",
+                    reason: "式「\(prettyMathExpr(exprRaw))」を読み取りましたが、答えが見つかりませんでした（正解は \(expStr)）。",
+                    isHandwritingIssue: false,
+                    mistakeTag: .careless,
+                    redPenTip: "答えを書こう（正解は \(expStr)）"
+                ))
             }
         }
         return out
     }
 
-    private func makeMathResult(id: String, aStr: String, a: Double, op: String, bStr: String, b: Double, ansStr: String, ans: Double) -> GradingResultItem? {
-        let exp: Double
-        switch op {
-        case "+": exp = a + b
-        case "-": exp = a - b
-        case "×", "*": exp = a * b
-        case "÷", "/":
-            guard b != 0 else { return nil }
-            exp = a / b
-        default:
-            return nil
+    private func formatMathNumber(_ value: Double) -> String {
+        if abs(value.rounded() - value) < 1e-9 {
+            return String(Int(value.rounded()))
         }
-        let isCorrect = abs(exp - ans) < 0.001
-        let expr = "\(aStr) \(op) \(bStr)"
-        let expStr = exp.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(exp)) : String(format: "%g", exp)
+        return String(format: "%g", value)
+    }
+
+    private func prettyMathExpr(_ expr: String) -> String {
+        expr.replacingOccurrences(of: "*", with: "×")
+            .replacingOccurrences(of: "/", with: "÷")
+    }
+
+    private func makeEvaluatedMathResult(id: String, expr: String, expected: Double, ansStr: String, ans: Double) -> GradingResultItem {
+        let isCorrect = abs(expected - ans) < 0.001
+        let pretty = prettyMathExpr(expr)
+        let expStr = formatMathNumber(expected)
         return GradingResultItem(
             problemId: id,
-            detectedQuestion: "\(expr) = ?",
+            detectedQuestion: "\(pretty) = ?",
             mark: isCorrect ? .circle : .cross,
             studentAnswerRead: ansStr,
             reason: isCorrect
-                ? "「\(expr) = \(expStr)」画像から計算が正しいことを確認しました！◯です！"
-                : "「\(expr)」の正しい答えは「\(expStr)」です。途中計算を見直そう！",
+                ? "「\(pretty) = \(expStr)」画像から計算が正しいことを確認しました！◯です！"
+                : "「\(pretty)」の正しい答えは「\(expStr)」です（読み取った解答：\(ansStr)）。途中計算を見直そう！",
             isHandwritingIssue: false,
             mistakeTag: isCorrect ? nil : .calculation,
             redPenTip: isCorrect ? "バッチリ正解！" : "正解は \(expStr)"
         )
+    }
+
+    private func evalArithmeticExpr(_ raw: String) -> Double? {
+        let chars = Array(raw.filter { !$0.isWhitespace })
+        var pos = 0
+
+        func parseExpr() -> Double? {
+            guard var val = parseTerm() else { return nil }
+            while pos < chars.count && (chars[pos] == "+" || chars[pos] == "-") {
+                let op = chars[pos]
+                pos += 1
+                guard let rhs = parseTerm() else { return nil }
+                val = op == "+" ? val + rhs : val - rhs
+            }
+            return val
+        }
+
+        func parseTerm() -> Double? {
+            guard var val = parseFactor() else { return nil }
+            while pos < chars.count && (chars[pos] == "*" || chars[pos] == "/") {
+                let op = chars[pos]
+                pos += 1
+                guard let rhs = parseFactor() else { return nil }
+                if op == "/" {
+                    guard abs(rhs) > 1e-12 else { return nil }
+                    val /= rhs
+                } else {
+                    val *= rhs
+                }
+            }
+            return val
+        }
+
+        func parseFactor() -> Double? {
+            guard pos < chars.count else { return nil }
+            if chars[pos] == "+" {
+                pos += 1
+                return parseFactor()
+            }
+            if chars[pos] == "-" {
+                pos += 1
+                guard let v = parseFactor() else { return nil }
+                return -v
+            }
+            if chars[pos] == "(" {
+                pos += 1
+                guard let v = parseExpr(), pos < chars.count, chars[pos] == ")" else { return nil }
+                pos += 1
+                return v
+            }
+            let start = pos
+            var hasDot = false
+            while pos < chars.count {
+                let c = chars[pos]
+                if c.isNumber {
+                    pos += 1
+                } else if c == "." && !hasDot {
+                    hasDot = true
+                    pos += 1
+                } else {
+                    break
+                }
+            }
+            guard pos > start else { return nil }
+            return Double(String(chars[start..<pos]))
+        }
+
+        guard let result = parseExpr(), pos == chars.count, result.isFinite else { return nil }
+        return result
     }
 }
