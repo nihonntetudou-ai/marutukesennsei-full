@@ -230,11 +230,13 @@ struct SettingsAndPlanTabView: View {
 
     @State private var draft: StudySettings = StudySettings()
     @State private var reminderDate: Date = Date()
-    @State private var apiKeyInput: String = ""
     @State private var showAuthSheet: Bool = false
     @State private var showPlanSheet: Bool = false
     @State private var familyCodeInput: String = ""
     @State private var cheerInput: String = ""
+    @State private var showDeleteAccountAlert: Bool = false
+    @State private var legalDoc: LegalDocumentSheet.DocType?
+    @StateObject private var settingsStoreKit = StoreKitPurchaseManager()
 
     var body: some View {
         NavigationStack {
@@ -249,13 +251,13 @@ struct SettingsAndPlanTabView: View {
                         personaCard
                         familyLinkCard
                         reminderAndSecurityCard
+                        legalAndSupportCard
 
                         Button {
                             let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)
                             draft.reminderHour = comps.hour ?? 17
                             draft.reminderMinute = comps.minute ?? 0
-                            store.updateSettings(draft, newApiKey: apiKeyInput.isEmpty ? nil : apiKeyInput, clearKey: false)
-                            apiKeyInput = ""
+                            store.updateSettings(draft, newApiKey: nil, clearKey: false)
                         } label: {
                             Label("設定を保存する", systemImage: "checkmark.circle.fill")
                                 .font(.headline.bold())
@@ -278,6 +280,18 @@ struct SettingsAndPlanTabView: View {
             .sheet(isPresented: $showPlanSheet, onDismiss: syncFromStore) {
                 ApplePayPlanSheet()
                     .environmentObject(store)
+            }
+            .sheet(item: $legalDoc) { doc in
+                LegalDocumentSheet(docType: doc)
+            }
+            .alert("アカウントを削除しますか？", isPresented: $showDeleteAccountAlert) {
+                Button("キャンセル", role: .cancel) {}
+                Button("削除する", role: .destructive) {
+                    store.deleteCurrentAccount()
+                    syncFromStore()
+                }
+            } message: {
+                Text("現在のアカウント情報と端末内の学習データ（プリント・まちがい集・ノート）をすべて削除し、初期状態に戻します。この操作は取り消せません。")
             }
         }
     }
@@ -580,6 +594,81 @@ struct SettingsAndPlanTabView: View {
         .officialGlassCard(cornerRadius: 16)
     }
 
+    private var legalAndSupportCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("プライバシー・利用規約・購入復元")
+                .font(.subheadline.bold())
+
+            Button {
+                Task {
+                    if let restored = await settingsStoreKit.restorePurchases() {
+                        store.activateStoreKitPlan(cycle: restored.cycle, expirationDate: restored.expirationDate)
+                    } else if let msg = settingsStoreKit.statusMessage {
+                        store.showToast(msg)
+                    }
+                }
+            } label: {
+                HStack {
+                    Label("購入を復元する", systemImage: "arrow.clockwise")
+                    Spacer()
+                    if settingsStoreKit.isPurchasing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline.bold())
+                .padding(.vertical, 4)
+            }
+            .disabled(settingsStoreKit.isPurchasing)
+
+            Divider()
+
+            Button {
+                legalDoc = .privacy
+            } label: {
+                HStack {
+                    Label("プライバシーポリシー", systemImage: "hand.raised.fill")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .padding(.vertical, 4)
+            }
+
+            Divider()
+
+            Button {
+                legalDoc = .terms
+            } label: {
+                HStack {
+                    Label("利用規約（EULA）", systemImage: "doc.plaintext")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .padding(.vertical, 4)
+            }
+
+            if store.currentUser.id != "guest" {
+                Divider()
+
+                Button(role: .destructive) {
+                    showDeleteAccountAlert = true
+                } label: {
+                    HStack {
+                        Label("アカウントを削除する", systemImage: "trash.fill")
+                        Spacer()
+                    }
+                    .font(.subheadline.bold())
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(14)
+        .officialGlassCard(cornerRadius: 16)
+    }
+
     private var familyLinkCard: some View {
         let gradedDays = store.weeklyPrints.filter { $0.status == "採点済み" }.count
         let shareSummary = "【丸つけ先生 学習レポート】\(store.settings.studentName)（\(store.settings.grade.rawValue)）／今週の達成 \(gradedDays)/7日／未復習 \(store.wrongBank.filter { !$0.resolved }.count)問"
@@ -818,6 +907,8 @@ struct ApplePayPlanSheet: View {
     @StateObject private var storeKit = StoreKitPurchaseManager()
     @State private var showOfferCodeSheet: Bool = false
     @State private var showLoginSheet: Bool = false
+    @State private var showManageSubscriptions: Bool = false
+    @State private var legalDoc: LegalDocumentSheet.DocType?
 
     var body: some View {
         NavigationStack {
@@ -836,7 +927,7 @@ struct ApplePayPlanSheet: View {
                         Divider()
                         diffRow(label: "問題数/日", free: "5問", adv: "30問", pro: "1,000問")
                         diffRow(label: "丸つけ/日", free: "2回", adv: "15回", pro: "無制限")
-                        diffRow(label: "AI API", free: "×", adv: "○", pro: "○")
+                        diffRow(label: "高精度AI採点", free: "基本", adv: "○", pro: "○")
                         diffRow(label: "理解度", free: "3問", adv: "10問+途中式", pro: "20問+途中式")
                         diffRow(label: "チャット・類題", free: "×", adv: "○", pro: "○")
                     }
@@ -895,52 +986,40 @@ struct ApplePayPlanSheet: View {
                             .foregroundStyle(Color.redPen)
                     }
 
-                    if store.currentUser.id == "guest" {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("プランを契約するにはログインしてください", systemImage: "lock.fill")
+                    Button {
+                        Task {
+                            if let exp = await storeKit.purchase(cycle: selectedCycle) {
+                                store.activateStoreKitPlan(cycle: selectedCycle, expirationDate: exp)
+                                dismiss()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if storeKit.isPurchasing {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "apple.logo")
+                            }
+                            Text(storeKit.isPurchasing ? "購入処理中..." : "\(selectedCycle.title)を購入する")
                                 .font(.subheadline.bold())
-                                .foregroundStyle(Color.redPen)
-                            Text("Apple ID または ユーザーIDでログインするとそのままApp内課金で購入できます。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button {
-                                showLoginSheet = true
-                            } label: {
-                                Label("ログイン / 新規作成（Apple ID対応）", systemImage: "person.crop.circle.badge.checkmark")
-                                    .font(.subheadline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(Color.black, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .foregroundStyle(.white)
-                            }
                         }
-                        .padding(14)
-                        .officialGlassCard(cornerRadius: 16)
-                    } else {
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(.white)
+                    }
+                    .disabled(storeKit.isPurchasing)
+
+                    if store.currentUser.id == "guest" {
                         Button {
-                            Task {
-                                if let exp = await storeKit.purchase(cycle: selectedCycle) {
-                                    store.activateStoreKitPlan(cycle: selectedCycle, expirationDate: exp)
-                                    dismiss()
-                                }
-                            }
+                            showLoginSheet = true
                         } label: {
-                            HStack(spacing: 8) {
-                                if storeKit.isPurchasing {
-                                    ProgressView()
-                                        .tint(.white)
-                                } else {
-                                    Image(systemName: "apple.logo")
-                                }
-                                Text(storeKit.isPurchasing ? "購入処理中..." : "\(selectedCycle.title)を購入する")
-                                    .font(.subheadline.bold())
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .foregroundStyle(.white)
+                            Text("別端末と学習データを引き継ぐ場合はログイン（任意）")
+                                .font(.caption2.bold())
+                                .frame(maxWidth: .infinity)
+                                .foregroundStyle(.secondary)
                         }
-                        .disabled(storeKit.isPurchasing)
                     }
 
                     HStack(spacing: 12) {
@@ -961,12 +1040,7 @@ struct ApplePayPlanSheet: View {
                         .disabled(storeKit.isPurchasing)
 
                         Button {
-                            if store.currentUser.id == "guest" {
-                                store.showToast("先にログインしてください")
-                                showLoginSheet = true
-                            } else {
-                                showOfferCodeSheet = true
-                            }
+                            showOfferCodeSheet = true
                         } label: {
                             Label("オファーコード入力", systemImage: "ticket.fill")
                                 .font(.caption.bold())
@@ -977,13 +1051,30 @@ struct ApplePayPlanSheet: View {
                     }
 
                     if store.currentUser.hasActivePro {
-                        Button("無料プランに戻す", role: .destructive) {
-                            store.cancelProPlan()
-                            dismiss()
+                        Button("サブスクリプションを管理・解約") {
+                            showManageSubscriptions = true
                         }
                         .font(.caption.bold())
                         .frame(maxWidth: .infinity)
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("課金・自動更新について")
+                            .font(.caption.bold())
+                        Text("・7日短期パス（¥250）は買い切りです。アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥6,800/年）は自動更新サブスクリプションです。\n・お支払いはApple IDアカウントに請求されます。期間終了の24時間前までに自動更新をオフにしない限り、同じ期間・金額で自動更新されます。\n・解約はiPhoneの「設定」＞「Apple ID」＞「サブスクリプション」からいつでも行えます。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 16) {
+                            Button("利用規約（EULA）") { legalDoc = .terms }
+                            Button("プライバシーポリシー") { legalDoc = .privacy }
+                        }
+                        .font(.caption2.bold())
+                        .foregroundStyle(Color.redPen)
+                        .padding(.top, 2)
+                    }
+                    .padding(12)
+                    .officialGlassCard(cornerRadius: 12)
                 }
                 .padding(16)
             }
@@ -1011,6 +1102,10 @@ struct ApplePayPlanSheet: View {
                 AccountAuthSheet()
                     .environmentObject(store)
             }
+            .sheet(item: $legalDoc) { doc in
+                LegalDocumentSheet(docType: doc)
+            }
+            .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
         }
     }
 
@@ -1139,5 +1234,73 @@ final class StoreKitPurchaseManager: ObservableObject {
         }
         statusMessage = "有効な購入履歴が見つかりませんでした。"
         return nil
+    }
+}
+
+// MARK: - アプリ内 プライバシーポリシー & 利用規約（EULA）表示シート
+struct LegalDocumentSheet: View {
+    enum DocType: String, Identifiable {
+        case privacy = "プライバシーポリシー"
+        case terms = "利用規約（EULA）"
+        var id: String { rawValue }
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    let docType: DocType
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(docType.rawValue)
+                        .font(.title3.bold())
+                    Text(docType == .privacy ? privacyText : termsText)
+                        .font(.subheadline)
+                        .lineSpacing(5)
+                }
+                .padding(16)
+            }
+            .navigationTitle(docType.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var privacyText: String {
+        """
+        1. 収集する情報と保存場所
+        本アプリ「丸つけ先生」は、学習プリントの採点結果・まちがい集・ノート・学習設定をすべてお使いの端末内（UserDefaultsおよび暗号化領域）に保存します。
+
+        2. 写真・カメラ・文字認識の取り扱い
+        カメラ撮影やフォトライブラリから選択された画像は、Appleのオンデバイス文字認識（Visionフレームワーク）および端末内の数式・語句採点エンジンによって端末内のみで処理されます。写真や手書きデータが外部のAIサーバーへ送信されることはありません。
+
+        3. 外部トラッキング・広告
+        本アプリは広告トラッキング（IDFA等）を行わず、第三者へのデータ販売・共有も行いません。
+
+        4. アカウント削除
+        アプリ内の「設定・プラン」＞「アカウントを削除する」から、いつでもアカウントと関連データを端末内から完全に削除できます。
+        """
+    }
+
+    private var termsText: String {
+        """
+        1. 提供内容
+        本アプリは小中学生向けの学習プリント作成・丸つけ・復習支援を提供します。
+
+        2. アプリ内課金・サブスクリプション
+        ・7日短期パス（¥250）は7日間有効な買い切りプランです。
+        ・アドバンス（¥480/月）、プレミアム月額（¥780/月）、プレミアム年額（¥6,800/年）は自動更新サブスクリプションです。
+        ・お支払いは購入確認時にApple IDアカウントへ請求されます。
+        ・現在の期間終了の24時間前までに解約しない限り、サブスクリプションは自動的に更新されます。
+        ・管理および解約は、iPhoneの「設定」＞「Apple ID」＞「サブスクリプション」から行えます。
+        ・無料利用の終了後に再インストールや機種変更を行った場合は、「購入を復元」ボタンから有効な購入情報を復元できます。
+
+        3. 免責事項
+        文字認識および自動採点の結果は学習補助を目的としています。重要なテスト等の最終確認はご自身でもご確認ください。
+        """
     }
 }

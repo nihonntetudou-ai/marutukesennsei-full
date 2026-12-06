@@ -300,9 +300,18 @@ struct HandwritingCanvasView: View {
         )
     }
 
-    static func renderToJPEG(strokes: [DrawnStroke], size: CGSize = CGSize(width: 600, height: 400)) -> Data? {
+    static func renderToJPEG(strokes: [DrawnStroke], size: CGSize = CGSize(width: 900, height: 600)) -> Data? {
         guard !strokes.isEmpty else { return nil }
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let allPts = strokes.flatMap(\.points)
+        let maxX = max(allPts.map(\.x).max() ?? 340, 340)
+        let maxY = max(allPts.map(\.y).max() ?? 220, 220)
+        let scaleX = (size.width - 80) / maxX
+        let scaleY = (size.height - 80) / maxY
+        let scale = min(scaleX, scaleY)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let img = renderer.image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
@@ -311,15 +320,15 @@ struct HandwritingCanvasView: View {
                 let bez = UIBezierPath()
                 bez.lineCapStyle = .round
                 bez.lineJoinStyle = .round
-                bez.lineWidth = st.isEraser ? 18 : 3
-                bez.move(to: first)
+                bez.lineWidth = st.isEraser ? 28 : 5.5
+                bez.move(to: CGPoint(x: first.x * scale + 40, y: first.y * scale + 40))
                 for pt in st.points.dropFirst() {
-                    bez.addLine(to: pt)
+                    bez.addLine(to: CGPoint(x: pt.x * scale + 40, y: pt.y * scale + 40))
                 }
                 (st.isEraser ? UIColor.white : UIColor.black).setStroke()
                 bez.stroke()
             }
         }
-        return img.jpegData(compressionQuality: 0.82)
+        return img.jpegData(compressionQuality: 0.9)
     }
 }

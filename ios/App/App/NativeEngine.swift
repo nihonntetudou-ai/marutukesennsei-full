@@ -347,10 +347,6 @@ final class AppStore: ObservableObject {
         save()
     }
 
-    var hasGeminiApiKey: Bool {
-        false
-    }
-
     var maxAllowedDailyProblems: Int {
         guard currentUser.hasActivePro else { return 5 }
         return currentUser.billingCycle == .advance ? 30 : 1000
@@ -532,6 +528,38 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func deleteCurrentAccount() {
+        let targetId = currentUser.id
+        guard targetId != "guest" else {
+            showToast("ゲスト状態のデータはリセットのみ可能です")
+            return
+        }
+        KeychainHelper.saveApiKey("", account: targetId)
+        accounts.removeAll { $0.id == targetId }
+        settingsMap.removeValue(forKey: targetId)
+        printsMap.removeValue(forKey: targetId)
+        wrongMap.removeValue(forKey: targetId)
+        notesMap.removeValue(forKey: targetId)
+        if let guest = accounts.first(where: { $0.id == "guest" }) ?? accounts.first {
+            switchToAccount(guest)
+        } else {
+            let freshGuest = UserAccount(
+                id: "guest",
+                username: "guest",
+                displayName: "ゲスト生徒",
+                role: .student,
+                isPro: false,
+                billingCycle: nil,
+                planExpiresAt: nil,
+                passwordHash: ""
+            )
+            accounts = [freshGuest]
+            switchToAccount(freshGuest)
+        }
+        save()
+        showToast("アカウントと関連データを削除しました")
+    }
+
     private func switchToAccount(_ acc: UserAccount) {
         currentUser = acc
         let s = settingsMap[acc.id] ?? StudySettings(studentName: acc.displayName)
@@ -577,14 +605,6 @@ final class AppStore: ObservableObject {
         }
         settings = adjusted
         currentUser.displayName = adjusted.studentName
-        // Gemini APIキーは課金（プレミアム）ユーザーのみ登録・利用可能
-        if currentUser.hasActivePro {
-            if clearKey {
-                KeychainHelper.saveApiKey("", account: currentUser.id)
-            } else if let k = newApiKey, !k.isEmpty {
-                KeychainHelper.saveApiKey(k, account: currentUser.id)
-            }
-        }
         save()
         scheduleReminderIfNeeded()
         showToast("設定を保存しました")
@@ -1116,8 +1136,7 @@ final class AppStore: ObservableObject {
         }
         guard let pIdx = weeklyPrints.firstIndex(where: { $0.id == printId }) else { return }
         var target = weeklyPrints[pIdx]
-        // Gemini API は課金（プレミアム）契約時のみ呼び出し許可
-        // 自社AI（オンデバイス Vision 文字認識 ＋ 自社数式・語句採点エンジン）のみを使用
+        // 自社AI（オンデバイス Apple Vision 文字認識 ＋ 自社数式・語句採点エンジン）のみを使用
         if aiGaugeRemainingPercent > 0 {
             consumeAiGauge(5)
         }

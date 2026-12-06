@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		A10000012B00000100000001 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000012B00000100000001 /* Models.swift */; };
 		A10000022B00000100000001 /* RedPenAndGlassUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000022B00000100000001 /* RedPenAndGlassUI.swift */; };
 		A10000032B00000100000001 /* NativeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000032B00000100000001 /* NativeEngine.swift */; };
@@ -14,7 +15,7 @@
 		A10000052B00000100000001 /* WrongAndReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000052B00000100000001 /* WrongAndReportViews.swift */; };
 		A10000062B00000100000001 /* AdviceNotesSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */; };
 		A10000072B00000100000001 /* MarutsukeSenseiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000072B00000100000001 /* MarutsukeSenseiApp.swift */; };
-		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
+		A10000082B00000100000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000082B00000100000001 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 		A20000052B00000100000001 /* WrongAndReportViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WrongAndReportViews.swift; sourceTree = "<group>"; };
 		A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AdviceNotesSettingsViews.swift; sourceTree = "<group>"; };
 		A20000072B00000100000001 /* MarutsukeSenseiApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MarutsukeSenseiApp.swift; sourceTree = "<group>"; };
+		A20000082B00000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -69,6 +71,7 @@
 				A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3131FED79650016851F /* Info.plist */,
+				A20000082B00000100000001 /* PrivacyInfo.xcprivacy */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -138,6 +141,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
+				A10000082B00000100000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -215,6 +219,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = B2Z9CDQ2W5;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -238,6 +243,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = B2Z9CDQ2W5;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

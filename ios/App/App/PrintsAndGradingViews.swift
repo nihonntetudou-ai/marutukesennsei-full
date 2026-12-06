@@ -431,14 +431,14 @@ struct PrintsTabView: View {
             }
             if !externalResults.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("画像から直接読み取って採点した問題")
+                    Text("画像・手書きから直接読み取って採点した結果")
                         .font(.caption.bold())
                         .foregroundStyle(Color.redPen)
                     ForEach(Array(externalResults.enumerated()), id: \.element.id) { idx, r in
                         HStack(alignment: .top, spacing: 10) {
                             RedPenMarkView(mark: r.mark, size: 30)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("画像問\(idx + 1)：\(r.detectedQuestion ?? "画像内の問題")")
+                                Text("問\(idx + 1)：\(r.detectedQuestion ?? "画像内の問題")")
                                     .font(.caption.bold())
                                     .foregroundStyle(.black)
                                 Text("解読：\(r.studentAnswerRead)")
@@ -456,25 +456,37 @@ struct PrintsTabView: View {
                 }
                 .padding(10)
                 .background(Color.redPen.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-            }
 
-            // 問題リスト（1,000問でも軽快に描画するためLazyVStack＋段階表示）
-            LazyVStack(spacing: 12) {
-                let visibleProblems = Array(pr.problems.prefix(displayLimit))
-                ForEach(Array(visibleProblems.enumerated()), id: \.element.id) { idx, prob in
-                    problemRow(index: idx + 1, prob: prob, printItem: pr)
+                DisclosureGroup("参考：Day \(pr.dayIndex) のプリント問題（全 \(pr.problems.count) 問）") {
+                    LazyVStack(spacing: 12) {
+                        let visibleProblems = Array(pr.problems.prefix(displayLimit))
+                        ForEach(Array(visibleProblems.enumerated()), id: \.element.id) { idx, prob in
+                            problemRow(index: idx + 1, prob: prob, printItem: pr)
+                        }
+                    }
+                    .padding(.top, 8)
                 }
+                .font(.caption.bold())
+                .tint(.secondary)
+            } else {
+                // 問題リスト（1,000問でも軽快に描画するためLazyVStack＋段階表示）
+                LazyVStack(spacing: 12) {
+                    let visibleProblems = Array(pr.problems.prefix(displayLimit))
+                    ForEach(Array(visibleProblems.enumerated()), id: \.element.id) { idx, prob in
+                        problemRow(index: idx + 1, prob: prob, printItem: pr)
+                    }
 
-                if pr.problems.count > displayLimit {
-                    Button {
-                        displayLimit = min(pr.problems.count, displayLimit + 50)
-                    } label: {
-                        Text("さらに表示する（残り \(pr.problems.count - displayLimit) 問 / 全 \(pr.problems.count) 問）")
-                            .font(.subheadline.bold())
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color.redPen.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                            .foregroundStyle(Color.redPen)
+                    if pr.problems.count > displayLimit {
+                        Button {
+                            displayLimit = min(pr.problems.count, displayLimit + 50)
+                        } label: {
+                            Text("さらに表示する（残り \(pr.problems.count - displayLimit) 問 / 全 \(pr.problems.count) 問）")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color.redPen.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(Color.redPen)
+                        }
                     }
                 }
             }
@@ -490,9 +502,10 @@ struct PrintsTabView: View {
 
     private func scoreBox(_ pr: DailyPrint) -> some View {
         let results = pr.gradingResults ?? []
+        let externalCount = results.filter { r in !pr.problems.contains(where: { $0.id == r.problemId }) }.count
         let circles = results.filter { $0.mark == .circle }.count
         let triangles = results.filter { $0.mark == .triangle }.count
-        let maxScore = pr.problems.count * 10
+        let maxScore = (externalCount > 0 ? externalCount : pr.problems.count) * 10
         let earned = circles * 10 + triangles * 5
 
         return VStack(spacing: 2) {
