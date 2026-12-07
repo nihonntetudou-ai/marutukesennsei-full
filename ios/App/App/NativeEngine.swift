@@ -1346,19 +1346,56 @@ final class AppStore: ObservableObject {
             if !currentUser.hasActivePro && aiGaugeRemainingPercent > 0 {
                 consumeAiGauge(5)
             }
-            let detectedMathResults = evaluateMathLines(ocrLines)
 
-            if !detectedMathResults.isEmpty {
-                let circles = detectedMathResults.filter { $0.mark == .circle }.count
-                let acc = Int(round(Double(circles) / Double(detectedMathResults.count) * 100))
-                target.gradingResults = detectedMathResults
+            // 名前・年組番などのヘッダーを除外し、左側の問題番号（1〜4、(1)〜(4)、①〜④等）ごとにブロック化
+            let numberedBlocks = Self.extractNumberedProblemLines(ocrLines)
+            var combinedResults: [GradingResultItem] = []
+
+            if numberedBlocks.contains(where: { $0.numberLabel != nil }) {
+                for (idx, entry) in numberedBlocks.enumerated() {
+                    let label = entry.numberLabel ?? "問\(idx + 1)"
+                    let blockLines = entry.body
+                        .components(separatedBy: " / ")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    let mathHits = evaluateMathLines(blockLines)
+                    if !mathHits.isEmpty {
+                        for (mIdx, hit) in mathHits.enumerated() {
+                            var item = hit
+                            item.problemId = "ocr-n\(idx)-\(mIdx)-\(UUID().uuidString.prefix(4))"
+                            item.detectedQuestion = "\(label)：\(hit.detectedQuestion ?? entry.body)"
+                            combinedResults.append(item)
+                        }
+                    } else if let angleRes = evaluateSingleAngleLine(entry.body, label: label, id: "ocr-ang-\(idx)-\(UUID().uuidString.prefix(4))") {
+                        combinedResults.append(angleRes)
+                    } else {
+                        combinedResults.append(GradingResultItem(
+                            problemId: "ocr-line-\(idx)-\(UUID().uuidString.prefix(4))",
+                            detectedQuestion: "\(label)：\(entry.body)",
+                            mark: .triangle,
+                            studentAnswerRead: entry.body,
+                            reason: "左側の番号「\(label)」から問題「\(entry.body)」を読み取りました。角度図形や複雑な分数の自動○×採点は設定タブでGemini APIを有効にするとさらに高精度になります。",
+                            isHandwritingIssue: false,
+                            mistakeTag: .knowledge,
+                            redPenTip: "\(label) を読み取り済み"
+                        ))
+                    }
+                }
+            } else {
+                combinedResults = evaluateMathLines(ocrLines)
+            }
+
+            if !combinedResults.isEmpty {
+                let circles = combinedResults.filter { $0.mark == .circle }.count
+                let acc = Int(round(Double(circles) / Double(combinedResults.count) * 100))
+                target.gradingResults = combinedResults
                 target.hanamaruEarned = acc >= 80
                 target.marginComment = personaText(
-                    gentle: "自社AIが写真に書かれた\(detectedMathResults.count)問を読み取って採点しました！（正答率\(acc)%）",
-                    cool: "自社AIが画像内の問題（\(detectedMathResults.count)問）を直接解析・採点。正答率\(acc)%。",
-                    passionate: "自社AIが画像の\(detectedMathResults.count)問をしっかり読み取って採点したぞ！（正答率\(acc)%）"
+                    gentle: "自社AIが写真に書かれた\(combinedResults.count)問を読み取って採点しました！（正答率\(acc)%）",
+                    cool: "自社AIが画像内の問題（\(combinedResults.count)問）を直接解析・採点。正答率\(acc)%。",
+                    passionate: "自社AIが画像の\(combinedResults.count)問をしっかり読み取って採点したぞ！（正答率\(acc)%）"
                 )
-                target.redPenAnnotations = detectedMathResults.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
+                target.redPenAnnotations = combinedResults.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
                     RedPenAnnotation(
                         id: "ocr-pin-\(i)",
                         problemId: r.problemId,
@@ -2088,13 +2125,13 @@ final class AppStore: ObservableObject {
                                 let dy = top.midY - bot.midY
                                 let centerY = (top.midY + bot.midY) / 2
                                 let hasAlignedOp = opBoxes.contains { op in
-                                    abs(op.midY - centerY) <= max(0.02, (top.height + bot.height) * 0.6) &&
-                                    abs(op.midX - top.midX) <= 0.22
+                                    abs(op.midY - centerY) <= max(0.025, (top.height + bot.height) * 0.75) &&
+                                    abs(op.midX - top.midX) <= 0.35
                                 }
                                 if hasAlignedOp,
-                                   dx <= max(0.025, max(top.width, bot.width) * 0.75),
+                                   dx <= max(0.035, max(top.width, bot.width) * 1.1),
                                    dy > 0.008,
-                                   dy <= max(0.055, (top.height + bot.height) * 1.35),
+                                   dy <= max(0.065, (top.height + bot.height) * 1.5),
                                    dy < bestDist
                                 {
                                     bestDist = dy
@@ -2629,9 +2666,10 @@ final class AppStore: ObservableObject {
 
     private static func extractNumberedProblemLines(_ lines: [String]) -> [(numberLabel: String?, body: String)] {
         let numPrefixRegex = try? NSRegularExpression(
-            pattern: #"^\s*(?:([qQ問]?\d{1,2})[).．:]\s*|(\(\d{1,2}\))\s*|(\[\d{1,2}\])\s*|([①-⑳])\s*|([1-9]\d?)\s{2,})(.+)$"#
+            pattern: #"^\s*(?:([qQ問]?\d{1,2})[).．:]\s*|(\(\d{1,2}\))\s*|(\[\d{1,2}\])\s*|([①-⑳])\s*|([1-9]\d?)(?:\s{2,}|$))(.*)$"#
         )
         var result: [(numberLabel: String?, body: String)] = []
+        var pendingLabel: String?
         for raw in lines {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || isHeaderMetadataLine(trimmed) { continue }
@@ -2648,11 +2686,19 @@ final class AppStore: ObservableObject {
                 }
                 let body = ns.substring(with: m.range(at: 6)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !body.isEmpty {
+                    pendingLabel = nil
                     result.append((label, body))
+                    continue
+                } else if let label {
+                    // 「1」「(1)」「①」だけが単独行にある場合は次の行（角度図形や分数）をこの番号に紐づける
+                    pendingLabel = label
                     continue
                 }
             }
-            if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil, !result[lastIdx].body.contains("=") {
+            if let pLabel = pendingLabel {
+                result.append((pLabel, trimmed))
+                pendingLabel = nil
+            } else if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil, !result[lastIdx].body.contains("=") {
                 result[lastIdx].body += " / " + trimmed
             } else {
                 result.append((nil, trimmed))
