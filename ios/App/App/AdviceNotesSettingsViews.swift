@@ -231,6 +231,7 @@ struct SettingsAndPlanTabView: View {
     @State private var draft: StudySettings = StudySettings()
     @State private var reminderDate: Date = Date()
     @State private var apiKeyInput: String = ""
+    @State private var apiTestStatus: (ok: Bool, text: String)? = nil
     @State private var showAuthSheet: Bool = false
     @State private var showPlanSheet: Bool = false
     @State private var familyCodeInput: String = ""
@@ -647,8 +648,10 @@ struct SettingsAndPlanTabView: View {
                     .foregroundStyle(.white)
 
                     Button("テスト") {
+                        apiTestStatus = (true, "接続テスト中...")
                         Task {
                             let res = await store.testGeminiApiKey(apiKeyInput)
+                            apiTestStatus = (res.ok, res.message)
                             store.showToast(res.message)
                         }
                     }
@@ -657,6 +660,13 @@ struct SettingsAndPlanTabView: View {
                     .padding(.vertical, 8)
                     .background(Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
                     .foregroundStyle(.blue)
+                }
+
+                if let st = apiTestStatus {
+                    Text(st.text)
+                        .font(.caption2.bold())
+                        .foregroundStyle(st.ok ? .green : Color.redPen)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if store.hasGeminiApiKey {

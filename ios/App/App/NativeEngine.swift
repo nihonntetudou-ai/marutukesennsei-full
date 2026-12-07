@@ -399,12 +399,12 @@ final class AppStore: ObservableObject {
         }
         do {
             _ = try await sendGeminiGenerateContent(
-                parts: [["text": "OKとだけJSON配列 [\"OK\"] で返してください"]],
+                parts: [["text": "[\"OK\"] とだけ返してください"]],
                 apiKey: activeKey,
                 temperature: 0.0,
-                maxOutputTokens: 32,
-                preferThinkingBudget: nil,
-                timeout: 15
+                maxOutputTokens: 256,
+                preferThinkingBudget: 0,
+                timeout: 20
             )
             return (true, "Gemini APIキーは正常に動作しています！")
         } catch {
@@ -769,7 +769,7 @@ final class AppStore: ObservableObject {
             apiKey: apiKey,
             temperature: 0.6,
             maxOutputTokens: 8192,
-            preferThinkingBudget: nil,
+            preferThinkingBudget: 0,
             timeout: 28
         )
         let text = Self.extractCleanJSON(rawText.isEmpty ? "[]" : rawText)
@@ -789,10 +789,11 @@ final class AppStore: ObservableObject {
             throw NSError(domain: "GeminiAPI", code: 400, userInfo: [NSLocalizedDescriptionKey: "APIキーが空です"])
         }
 
-        var attempts: [(model: String, thinking: Int?)] = [("gemini-2.5-flash", preferThinkingBudget)]
+        var attempts: [(model: String, thinking: Int?)] = [("gemini-2.5-flash", preferThinkingBudget ?? 0)]
         if preferThinkingBudget != nil {
             attempts.append(("gemini-2.5-flash", nil))
         }
+        attempts.append(("gemini-2.5-flash-lite", 0))
         attempts.append(("gemini-2.0-flash", nil))
 
         var lastError: Error?
