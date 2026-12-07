@@ -735,8 +735,11 @@ struct GradingSheetView: View {
     }
 
     @State private var mode: InputMode = .photo
-    @State private var pickerItem: PhotosPickerItem?
-    @State private var selectedImageData: Data?
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var selectedImagesData: [Data] = []
+    @State private var currentImageIndex: Int = 0
+    @State private var showFullscreenImage: Bool = false
+    @State private var selectedProblemId: String? = nil
     @State private var showCamera: Bool = false
     @State private var strokes: [DrawnStroke] = []
     @State private var messyDecipherMode: Bool = true
@@ -747,8 +750,13 @@ struct GradingSheetView: View {
         store.weeklyPrints.first(where: { $0.id == printItem.id }) ?? printItem
     }
 
+    private var displayedImages: [Data] {
+        selectedImagesData.isEmpty ? latestPrint.allImageJPEGDatas : selectedImagesData
+    }
+
     var body: some View {
         NavigationStack {
+            ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -849,15 +857,19 @@ struct GradingSheetView: View {
                         }
                         Task {
                             isGrading = true
-                            let imgData: Data? = {
+                            let imagesToGrade: [Data] = {
                                 if mode == .canvas {
-                                    return HandwritingCanvasView.renderToJPEG(strokes: strokes)
+                                    if let d = HandwritingCanvasView.renderToJPEG(strokes: strokes) {
+                                        return [d]
+                                    }
+                                    return []
                                 }
-                                return selectedImageData ?? latestPrint.imageJPEGData
+                                return displayedImages
                             }()
                             await store.gradePrint(
                                 printId: printItem.id,
-                                imageData: imgData,
+                                imageData: imagesToGrade.first,
+                                extraImages: Array(imagesToGrade.dropFirst()),
                                 messyDecipherMode: messyDecipherMode
                             )
                             isGrading = false
@@ -889,6 +901,13 @@ struct GradingSheetView: View {
                 }
                 .padding(16)
             }
+            .onChange(of: selectedProblemId) { _, newId in
+                guard let newId else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    scrollProxy.scrollTo(newId, anchor: .center)
+                }
+            }
+            }
             .navigationTitle("赤ペンAI採点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -898,18 +917,32 @@ struct GradingSheetView: View {
             }
             .sheet(isPresented: $showCamera) {
                 CameraImagePicker { data in
-                    selectedImageData = data
+                    selectedImagesData.append(data)
+                    currentImageIndex = max(0, selectedImagesData.count - 1)
                 }
             }
             .sheet(isPresented: $showPlanSheet) {
                 ApplePayPlanSheet()
                     .environmentObject(store)
             }
-            .onChange(of: pickerItem) { _, newVal in
-                guard let newVal else { return }
+            .fullScreenCover(isPresented: $showFullscreenImage) {
+                MultiImageFullscreenView(
+                    images: displayedImages,
+                    currentIndex: $currentImageIndex
+                )
+            }
+            .onChange(of: pickerItems) { _, newItems in
+                guard !newItems.isEmpty else { return }
                 Task {
-                    if let data = try? await newVal.loadTransferable(type: Data.self) {
-                        selectedImageData = data
+                    var loaded: [Data] = []
+                    for item in newItems {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            loaded.append(data)
+                        }
+                    }
+                    if !loaded.isEmpty {
+                        selectedImagesData = loaded
+                        currentImageIndex = 0
                     }
                 }
             }
@@ -919,8 +952,8 @@ struct GradingSheetView: View {
     private var photoInputSection: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                PhotosPicker(selection: $pickerItem, matching: .images) {
-                    Label("写真を選ぶ", systemImage: "photo.on.rectangle")
+                PhotosPicker(selection: $pickerItems, maxSelectionCount: 5, matching: .images) {
+                    Label("写真を選ぶ（複数可）", systemImage: "photo.on.rectangle.angled")
                         .font(.subheadline.bold())
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -931,7 +964,7 @@ struct GradingSheetView: View {
                     Button {
                         showCamera = true
                     } label: {
-                        Label("カメラで撮影", systemImage: "camera.fill")
+                        Label("撮影して追加", systemImage: "camera.fill")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -940,47 +973,128 @@ struct GradingSheetView: View {
                 }
             }
 
-            if let data = selectedImageData ?? latestPrint.imageJPEGData,
-               let uiImg = UIImage(data: data)
-            {
-                GeometryReader { geo in
-                    ZStack(alignment: .topLeading) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: geo.size.width, height: 230)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
+            let images = displayedImages
+            if !images.isEmpty {
+                VStack(spacing: 8) {
+                    ZStack(alignment: .topTrailing) {
+                        TabView(selection: $currentImageIndex) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { idx, data in
+                                if let uiImg = UIImage(data: data) {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .topLeading) {
+                                            Image(uiImage: uiImg)
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: geo.size.width, height: 240)
+                                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                                .onTapGesture {
+                                                    showFullscreenImage = true
+                                                }
 
-                        if selectedImageData == nil {
-                            ForEach(latestPrint.redPenAnnotations ?? []) { pin in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pin.label)
-                                        .font(.caption2.weight(.black))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.redPen, in: Capsule())
-                                        .foregroundStyle(.white)
-                                    Text(pin.comment)
-                                        .font(.system(size: 10, weight: .bold))
-                                        .padding(4)
-                                        .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
-                                        .foregroundStyle(Color.redPen)
+                                            if selectedImagesData.isEmpty && idx == 0 {
+                                                ForEach(latestPrint.redPenAnnotations ?? []) { pin in
+                                                    let isSelected = selectedProblemId == pin.problemId
+                                                    Button {
+                                                        selectedProblemId = pin.problemId
+                                                    } label: {
+                                                        VStack(alignment: .leading, spacing: 2) {
+                                                            Text(pin.label)
+                                                                .font(.caption2.weight(.black))
+                                                                .padding(.horizontal, 6)
+                                                                .padding(.vertical, 2)
+                                                                .background(isSelected ? Color.blue : Color.redPen, in: Capsule())
+                                                                .foregroundStyle(.white)
+                                                            Text(pin.comment)
+                                                                .font(.system(size: 10, weight: .bold))
+                                                                .padding(4)
+                                                                .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 6))
+                                                                .foregroundStyle(isSelected ? Color.blue : Color.redPen)
+                                                        }
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .position(
+                                                        x: max(60, min(geo.size.width - 60, geo.size.width * pin.xRatio)),
+                                                        y: max(30, min(210, 240 * pin.yRatio))
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .tag(idx)
                                 }
-                                .position(
-                                    x: max(60, min(geo.size.width - 60, geo.size.width * pin.xRatio)),
-                                    y: max(30, min(200, 230 * pin.yRatio))
-                                )
                             }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .automatic : .never))
+                        .frame(height: 240)
+
+                        HStack(spacing: 6) {
+                            if images.count > 1 {
+                                Text("\(min(currentImageIndex + 1, images.count)) / \(images.count)枚目")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            Button {
+                                showFullscreenImage = true
+                            } label: {
+                                Label("拡大", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .padding(8)
+                    }
+
+                    if images.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Array(images.enumerated()), id: \.offset) { idx, data in
+                                    if let thumb = UIImage(data: data) {
+                                        ZStack(alignment: .topTrailing) {
+                                            Image(uiImage: thumb)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 56, height: 56)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 8)
+                                                        .stroke(currentImageIndex == idx ? Color.redPen : Color.clear, lineWidth: 2.5)
+                                                )
+                                                .onTapGesture {
+                                                    currentImageIndex = idx
+                                                }
+
+                                            if !selectedImagesData.isEmpty {
+                                                Button {
+                                                    selectedImagesData.remove(at: idx)
+                                                    currentImageIndex = max(0, min(currentImageIndex, selectedImagesData.count - 1))
+                                                } label: {
+                                                    Image(systemName: "xmark.circle.fill")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.white, Color.redPen)
+                                                }
+                                                .offset(x: 4, y: -4)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                            .padding(.top, 4)
                         }
                     }
                 }
-                .frame(height: 230)
             } else {
                 VStack(spacing: 6) {
                     Image(systemName: "doc.viewfinder")
                         .font(.largeTitle)
                         .foregroundStyle(Color.redPen)
-                    Text("プリントの写真を選ぶか、そのまま採点ボタンを押して試せます")
+                    Text("プリントの写真を選ぶ（最大5枚）か、そのまま採点ボタンを押して試せます")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1010,18 +1124,28 @@ struct GradingSheetView: View {
             }
 
             ForEach(Array(results.enumerated()), id: \.element.id) { idx, r in
+                let probNum = r.extractedProblemNumber ?? (idx + 1)
+                let isSelected = selectedProblemId == r.problemId
                 HStack(alignment: .top, spacing: 10) {
                     RedPenMarkView(mark: r.mark, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
                         if let dq = r.detectedQuestion, !dq.isEmpty {
-                            Text("問\(idx + 1)（画像から読み取った問題）")
-                                .font(.caption.bold())
-                                .foregroundStyle(Color.redPen)
+                            HStack(spacing: 6) {
+                                Text("問題\(probNum)（\(probNum)番）")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(isSelected ? Color.blue.opacity(0.15) : Color.redPen.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(isSelected ? Color.blue : Color.redPen)
+                                Text("画像から読み取った問題")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                             Text(dq)
                                 .font(.caption)
-                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else {
-                            Text("問\(idx + 1)")
+                            Text("問題\(probNum)（\(probNum)番）")
                                 .font(.caption.bold())
                                 .foregroundStyle(.secondary)
                         }
@@ -1033,10 +1157,55 @@ struct GradingSheetView: View {
                             .foregroundStyle(.secondary)
                         Text(r.reason)
                             .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(10)
                 .officialGlassCard(cornerRadius: 12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(isSelected ? Color.redPen : Color.clear, lineWidth: 2)
+                )
+                .id(r.problemId)
+                .onTapGesture {
+                    selectedProblemId = r.problemId
+                }
+            }
+        }
+    }
+}
+
+private struct MultiImageFullscreenView: View {
+    @Environment(\.dismiss) private var dismiss
+    let images: [Data]
+    @Binding var currentIndex: Int
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                TabView(selection: $currentIndex) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { idx, data in
+                        if let img = UIImage(data: data) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(8)
+                                .tag(idx)
+                        }
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
+            }
+            .navigationTitle("\(min(currentIndex + 1, max(images.count, 1))) / \(images.count) 枚目")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                        .foregroundStyle(.white)
+                }
             }
         }
     }
@@ -1952,56 +2121,15 @@ struct BookshelfTabView: View {
                                 .foregroundStyle(.green)
 
                             if bookMode == 0 {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("この単元のポイント：\(book.subtitle)")
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(Color.redPen)
-
-                                    ForEach(Array(book.textbookPoints.enumerated()), id: \.offset) { idx, pt in
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("重要ポイント \(idx + 1)")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.blue)
-                                            Text(pt)
-                                                .font(.caption)
-                                                .foregroundStyle(.primary)
-                                        }
-                                        .padding(12)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.08), lineWidth: 1))
-                                    }
-
-                                    if let first = book.questions.first {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text("📝 例題と解き方")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.orange)
-                                            Text(first.question)
-                                                .font(.subheadline.bold())
-                                            Text("ヒント：\(first.hint)")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                            Text("答え：\(first.answer)（\(first.explanation)）")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(Color.redPen)
-                                        }
-                                        .padding(12)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-                                    }
-
-                                    Button {
-                                        bookMode = 1
-                                    } label: {
-                                        Text("理解できたら練習ドリルへ進む →")
-                                            .font(.headline.bold())
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 12)
-                                            .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
+                                let pub = selectedTextbook[book.subject.rawValue] ?? publishers(for: book.subject)[0]
+                                let lowerFlag = (store.settings.grade == .e1 || store.settings.grade == .e2)
+                                RealTextbookReaderView(
+                                    book: book,
+                                    grade: store.settings.grade,
+                                    publisher: pub,
+                                    isLower: lowerFlag,
+                                    onStartDrill: { bookMode = 1 }
+                                )
                             } else {
                                 ForEach(Array(book.questions.enumerated()), id: \.element.id) { idx, q in
                                 VStack(alignment: .leading, spacing: 8) {
@@ -2086,6 +2214,318 @@ struct BookshelfTabView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct RealTextbookReaderView: View {
+    let book: NativeDrillBook
+    let grade: GradeLevel
+    let publisher: String
+    let isLower: Bool
+    let onStartDrill: () -> Void
+
+    @State private var pageIndex: Int = 0
+    private let totalPages = 4
+
+    private var paperColor: Color { Color(red: 0.992, green: 0.980, blue: 0.945) }
+    private var inkAccent: Color {
+        switch book.subject {
+        case .math: return Color(red: 0.12, green: 0.42, blue: 0.85)
+        case .japanese: return Color(red: 0.82, green: 0.22, blue: 0.22)
+        case .english: return Color(red: 0.45, green: 0.28, blue: 0.78)
+        case .science: return Color(red: 0.12, green: 0.56, blue: 0.34)
+        case .social: return Color(red: 0.76, green: 0.45, blue: 0.12)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            TabView(selection: $pageIndex) {
+                textbookPageFrame(pageNumber: 1, headerTitle: isLower ? "もくじ・このがくねんでならうこと" : "目次・この学年で習う全単元") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(grade.rawValue) \(book.subject.rawValue)（\(publisher) 準拠）")
+                            .font(.subheadline.weight(.black))
+                            .foregroundStyle(inkAccent)
+                        Text(isLower ? "1ねんかんで ならう たいせつな ことを ぜんぶ まとめているよ！" : "この学年で学習する全単元のカリキュラム一覧です。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        let units = Self.curriculumUnits(grade: grade, subject: book.subject)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(units.enumerated()), id: \.offset) { idx, item in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Text("\(idx + 1)")
+                                            .font(.caption2.weight(.black))
+                                            .frame(width: 20, height: 20)
+                                            .background(inkAccent.opacity(0.14), in: Circle())
+                                            .foregroundStyle(inkAccent)
+                                        Text(item)
+                                            .font(.caption)
+                                            .foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                    }
+                }
+                .tag(0)
+
+                textbookPageFrame(pageNumber: 2, headerTitle: isLower ? "第\(book.order)しょう：\(book.hiraganaTitle)" : "第\(book.order)章：\(book.title)") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                Text(isLower ? "たいせつな まとめ" : "重要ポイントまとめ")
+                                    .font(.caption.weight(.black))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(inkAccent, in: Capsule())
+                                    .foregroundStyle(.white)
+                                Text(isLower ? book.hiraganaSubtitle : book.subtitle)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(inkAccent)
+                            }
+
+                            ForEach(Array(book.textbookPoints.enumerated()), id: \.offset) { idx, pt in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(isLower ? "ポイント \(idx + 1)" : "要領 \(idx + 1)")
+                                        .font(.caption2.weight(.black))
+                                        .foregroundStyle(inkAccent)
+                                    Text(pt)
+                                        .font(.caption)
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(inkAccent.opacity(0.28), lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+                .tag(1)
+
+                textbookPageFrame(pageNumber: 3, headerTitle: isLower ? "れいだいと かんがえかた" : "例題と考え方") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(book.questions.prefix(2).enumerated()), id: \.element.id) { idx, q in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(isLower ? "れいだい \(idx + 1)" : "例題 \(idx + 1)")
+                                        .font(.caption.weight(.black))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange, in: Capsule())
+                                        .foregroundStyle(.white)
+                                    Text(q.question)
+                                        .font(.subheadline.bold())
+                                    Text("💡 \(isLower ? "かんがえかた" : "考え方")：\(q.hint)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Text(isLower ? "こたえ：" : "答え：")
+                                            .font(.caption.weight(.black))
+                                            .foregroundStyle(Color.redPen)
+                                        Text("\(q.answer)（\(q.explanation)）")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Color.redPen)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.redPen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .padding(10)
+                                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.3), lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+                .tag(2)
+
+                textbookPageFrame(pageNumber: 4, headerTitle: isLower ? "かくにんしよう！" : "単元の確認と練習へ") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(isLower ? "この ページまで よめたら ばっちり！" : "教科書のまとめを確認できました！")
+                            .font(.headline.bold())
+                            .foregroundStyle(inkAccent)
+                        Text(isLower ? "つぎは れんしゅうドリルで ちからを ためしてみよう。AIは つかわないから なんかいでも できるよ！" : "次は練習ドリルで実際に問題を解いて定着させましょう。AI消費0%で何度でも練習できます。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button {
+                            onStartDrill()
+                        } label: {
+                            Label(isLower ? "れんしゅうドリルを はじめる →" : "理解できたら練習ドリルへ進む →", systemImage: "pencil.and.outline")
+                                .font(.headline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color.redPen, in: RoundedRectangle(cornerRadius: 14))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                .tag(3)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 430)
+
+            HStack {
+                Button {
+                    withAnimation { pageIndex = max(0, pageIndex - 1) }
+                } label: {
+                    Label(isLower ? "まえのページ" : "前のページ", systemImage: "chevron.left")
+                        .font(.caption.bold())
+                }
+                .disabled(pageIndex == 0)
+
+                Spacer()
+                Text("\(pageIndex + 1) / \(totalPages) ページ（横にめくれます）")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
+                Spacer()
+
+                Button {
+                    withAnimation { pageIndex = min(totalPages - 1, pageIndex + 1) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(isLower ? "つぎのページ" : "次のページ")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.bold())
+                }
+                .disabled(pageIndex >= totalPages - 1)
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+
+    private func textbookPageFrame<Content: View>(pageNumber: Int, headerTitle: String, @ViewBuilder content: () -> Content) -> some View {
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(paperColor)
+                .shadow(color: .black.opacity(0.12), radius: 6, x: 2, y: 3)
+
+            // 本の背表紙（左側の綴じ影）
+            LinearGradient(colors: [Color.black.opacity(0.14), Color.clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(headerTitle)
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(inkAccent)
+                    Spacer()
+                    Text(publisher)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(inkAccent.opacity(0.12), in: Capsule())
+                        .foregroundStyle(inkAccent)
+                }
+                Divider().overlay(inkAccent.opacity(0.4))
+
+                content()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                HStack {
+                    Spacer()
+                    Text("- \(pageNumber) -")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .padding(.leading, 22)
+            .padding(.trailing, 16)
+            .padding(.vertical, 14)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(inkAccent.opacity(0.25), lineWidth: 1.5)
+        )
+        .padding(.horizontal, 4)
+    }
+
+    private static func curriculumUnits(grade: GradeLevel, subject: Subject) -> [String] {
+        switch (grade, subject) {
+        case (.e1, .math):
+            return [
+                "なかまづくりと かず（1〜10のかぞえかた・かきかた）",
+                "いくつと いくつ（5・6・7・8・9・10の ぶんかいと ごうせい）",
+                "なんばんめ（まえから・うしろから・みぎ・ひだり）",
+                "あわせて いくつ・ふえると いくつ（たしざん）",
+                "のこりは いくつ・ちがいは いくつ（ひきざん）",
+                "10より おおきい かず（11〜20・20までのたしざんひきざん）",
+                "なんじ なんじはん・なんじ なんぷん（とけいの よみかた）",
+                "おおきさくらべ（ながさ・かさ・ひろさ）",
+                "かたちあそび（しかく・さんかく・まる・サイコロのかたち）",
+                "3つの かずの けいさん（たしざんと ひきざんの まざった式）",
+                "くりあがりの ある たしざん（8+5、7+6 など 10のまとまり）",
+                "くりさがりの ある ひきざん（13-6、15-8 など 10からひく）",
+                "おおきい かず（100までの かず・10のたばと バラ・なん十のけいさん）",
+                "かたちづくり（いろいた・ぼうを つかった ずけい）"
+            ]
+        case (.e1, .japanese):
+            return [
+                "ひらがな 46もじの よみ・かき（ただしい しせい と えんぴつの もちかた）",
+                "とくべつな おん（のばすおん・つまるおん「っ」・ねじれるおん「ゃゅょ」・だくおん）",
+                "くっつきことば「は・を・へ」の つかいかた",
+                "カタカナの よみ・かき（がいらいご・どうぶつの なきごえ）",
+                "ことばあそび（はんたいことば・なかまのことば・しりとり）",
+                "せつめいぶん（どうぶつの赤ちゃん・じどう車くらべ・うみのかくれんぼ）",
+                "ものがたり（おおきなかぶ・くじらぐも・たぬきの糸車・ずうっと、ずっと、大すきだよ）",
+                "小学1年生のかん字 80字（一〜十・山・川・木・日・月・火・水・金・土・人・目・耳・口・手・足 など）",
+                "ぶんの くみたて（だれが・なにを・どうした）と さくぶん・にっき"
+            ]
+        case (.e2, .math):
+            return [
+                "ひょうと グラフ／とけいと 時こく・時間（午前・午後）",
+                "たし算と ひき算の ひっ算（2けた・3けた・くり上がり・くり下がり）",
+                "長さの たんい（cm・mm・1cm=10mm）と 1000までの数",
+                "かさの たんい（L・dL・mL）",
+                "かけ算九九（2〜9の段・かけ算のきまり・倍）",
+                "10000までの数・100cm=1m・三角形と 四角形（直角・正方形・長方形・箱の形）",
+                "分数（1/2・1/3・1/4）"
+            ]
+        case (.e2, .japanese):
+            return [
+                "小学2年生のかん字 160字（季節・方角・学校・自然・動きの漢字）",
+                "主語と 述語・修飾語／ことばの なかま・にたことば・はんたいことば",
+                "説明文（たんぽぽのちえ・どうぶつ園のじゅうい・おにごっこ）",
+                "物語（スイミー・お手紙・かさこじぞう・ニャーゴ）",
+                "メモをとる・順序をあらわすことば（まず・つぎに・さいごに）"
+            ]
+        case (.e3, .math), (.e4, .math), (.e5, .math), (.e6, .math):
+            return [
+                "整数のしくみ・大きな数・がい数（四捨五入）",
+                "かけ算・わり算のひっ算（2けた×2けた・あまりのあるわり算）",
+                "小数と 分数（通分・約分・分数の四則計算）",
+                "図形（二等辺三角形・正三角形・角の大きさ・平行と垂直・円と球）",
+                "面積・体積（正方形・長方形・三角形・平行四辺形・台形・円の面積）",
+                "単位量あたりの大きさ・速さ・割合と 百分率（％）・比と 比例"
+            ]
+        case (.j1, .math), (.j2, .math), (.j3, .math):
+            return [
+                "正の数・負の数（加法・減法・乗法・除法・累乗）",
+                "文字式・多項式の計算・因数分解・平方根",
+                "一次方程式・連立方程式・二次方程式と 文章題",
+                "比例と反比例・一次関数・二次関数 y=ax²",
+                "平面図形・平行線と角・三角形の合同・相似・三平方の定理",
+                "データの活用・確率・標本調査"
+            ]
+        default:
+            return [
+                "\(grade.rawValue) \(subject.rawValue) の基本事項と重要用語",
+                "単元別の重要ポイント・公式・ルール",
+                "教科書例題の考え方と解き方手順",
+                "定期テスト・実力テスト頻出パターンのまとめ"
+            ]
         }
     }
 }

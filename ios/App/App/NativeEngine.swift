@@ -640,6 +640,8 @@ final class AppStore: ObservableObject {
             KeychainHelper.saveApiKey("", account: currentUser.id)
         } else if let k = newApiKey, !k.isEmpty {
             KeychainHelper.saveApiKey(k, account: currentUser.id)
+            adjusted.externalAiConsentGranted = true
+            settings = adjusted
         }
         save()
         scheduleReminderIfNeeded()
@@ -1306,8 +1308,9 @@ final class AppStore: ObservableObject {
 
     // MARK: - 爆速・汚い文字解読 AI採点（画像内の実際の問題を最優先で読み取る）
 
-    func gradePrint(printId: String, imageData: Data?, messyDecipherMode: Bool) async {
-        guard let img = imageData else {
+    func gradePrint(printId: String, imageData: Data?, extraImages: [Data] = [], messyDecipherMode: Bool) async {
+        let allImages = ([imageData].compactMap { $0 }) + extraImages
+        guard let img = allImages.first else {
             showToast("まず写真を選ぶか、直接手書きしてから採点してください")
             return
         }
@@ -1319,15 +1322,20 @@ final class AppStore: ObservableObject {
         var target = weeklyPrints[pIdx]
         let apiKey = KeychainHelper.loadApiKey(account: currentUser.id)
 
-        // 自社AI（オンデバイス Apple Vision OCR）でまず画像内の文字・数式を読み取る（Day 1等の問題は一切渡さない）
-        let ocrLines = await recognizeTextLines(from: img)
+        // 自社AI（オンデバイス Apple Vision OCR）でまず全画像内の文字・数式を読み取る（Day 1等の問題は一切渡さない）
+        var ocrLines: [String] = []
+        for pageImg in allImages {
+            let lines = await recognizeTextLines(from: pageImg)
+            ocrLines.append(contentsOf: lines)
+        }
         let ocrJoined = ocrLines.joined(separator: "\n")
 
-        // 1. Google Gemini Vision API ＋ 自社AI併用（Day 1の問題は一切教えずに画像のみを採点）
+        // 1. Google Gemini Vision API（複数画像も含め直接目視して問題文・条件・手書き解答を採点）
         var usedGemini = false
-        if !apiKey.isEmpty && settings.externalAiConsentGranted && (currentUser.hasActivePro || aiGaugeRemainingPercent > 0) {
+        var geminiErrorReason: String?
+        if !apiKey.isEmpty && settings.externalAiConsentGranted {
             do {
-                let aiRes = try await callGeminiVisionGrade(jpegData: img, ocrHintLines: ocrLines, apiKey: apiKey)
+                let aiRes = try await callGeminiVisionGrade(images: allImages, apiKey: apiKey)
                 if !aiRes.results.isEmpty {
                     target.gradingResults = aiRes.results
                     target.marginComment = aiRes.marginComment
@@ -1336,8 +1344,11 @@ final class AppStore: ObservableObject {
                     target.hanamaruEarned = Double(circles) / Double(aiRes.results.count) >= 0.8
                     usedGemini = true
                     showToast("Gemini API＋自社AIで採点しました！")
+                } else {
+                    geminiErrorReason = "Gemini APIから問題が返されませんでした"
                 }
             } catch {
+                geminiErrorReason = error.localizedDescription
                 showToast("Gemini APIエラー: \(error.localizedDescription)（自社AIで採点します）")
             }
         }
@@ -1347,18 +1358,20 @@ final class AppStore: ObservableObject {
                 consumeAiGauge(5)
             }
 
-            // 名前・年組番などのヘッダーを除外し、左側の問題番号（1〜4、(1)〜(4)、①〜④等）ごとにブロック化
+            // 名前・年組番などのヘッダーを除外し、左側の問題番号（1〜4、(1)〜(4)、①〜④等）ごとにブロック化（問題文・リード文も保持）
             let numberedBlocks = Self.extractNumberedProblemLines(ocrLines)
             var combinedResults: [GradingResultItem] = []
+            let apiHint = geminiErrorReason.map { "Gemini APIエラー（\($0)）のため自社AIで読み取りました。APIキーと通信状況を確認してください。" }
+                ?? ( (!apiKey.isEmpty && !settings.externalAiConsentGranted)
+                     ? "設定タブの「外部AI（Google Gemini API）を使う」をONにすると画像を目視して高精度に採点します。"
+                     : "図形・角度・文章題・複雑な分数の正誤判定は設定タブでGemini APIを有効にすると画像を目視して高精度に採点します。" )
 
             if numberedBlocks.contains(where: { $0.numberLabel != nil }) {
-                for (idx, entry) in numberedBlocks.enumerated() {
+                // 問題番号が付いているものだけを対象にする（大問のリード文は各問題のdetectedQuestionに含める）
+                let onlyNumbered = numberedBlocks.filter { $0.numberLabel != nil }
+                for (idx, entry) in onlyNumbered.enumerated() {
                     let label = entry.numberLabel ?? "問\(idx + 1)"
-                    let blockLines = entry.body
-                        .components(separatedBy: " / ")
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    let mathHits = evaluateMathLines(blockLines)
+                    let mathHits = evaluateMathLines([entry.body])
                     if !mathHits.isEmpty {
                         for (mIdx, hit) in mathHits.enumerated() {
                             var item = hit
@@ -1374,10 +1387,10 @@ final class AppStore: ObservableObject {
                             detectedQuestion: "\(label)：\(entry.body)",
                             mark: .triangle,
                             studentAnswerRead: entry.body,
-                            reason: "左側の番号「\(label)」から問題「\(entry.body)」を読み取りました。角度図形や複雑な分数の自動○×採点は設定タブでGemini APIを有効にするとさらに高精度になります。",
+                            reason: "「\(label)」の問題文（\(entry.body)）を読み取りました。\(apiHint)",
                             isHandwritingIssue: false,
                             mistakeTag: .knowledge,
-                            redPenTip: "\(label) を読み取り済み"
+                            redPenTip: "\(label) を確認"
                         ))
                     }
                 }
@@ -1395,13 +1408,14 @@ final class AppStore: ObservableObject {
                     cool: "自社AIが画像内の問題（\(combinedResults.count)問）を直接解析・採点。正答率\(acc)%。",
                     passionate: "自社AIが画像の\(combinedResults.count)問をしっかり読み取って採点したぞ！（正答率\(acc)%）"
                 )
-                target.redPenAnnotations = combinedResults.filter { $0.mark != .circle }.prefix(3).enumerated().map { i, r in
-                    RedPenAnnotation(
+                target.redPenAnnotations = combinedResults.filter { $0.mark != .circle }.prefix(5).enumerated().map { i, r in
+                    let numText = r.extractedProblemNumber.map { "\($0)番" } ?? "問\(i + 1)"
+                    return RedPenAnnotation(
                         id: "ocr-pin-\(i)",
                         problemId: r.problemId,
-                        xRatio: 0.3 + Double(i) * 0.2,
-                        yRatio: 0.28 + Double(i) * 0.22,
-                        label: r.mark == .triangle ? "△ 惜しい" : "× 見直し",
+                        xRatio: 0.25 + Double(i % 3) * 0.25,
+                        yRatio: 0.22 + Double(i) * 0.16,
+                        label: "\(numText) \(r.mark == .triangle ? "△" : "×")",
                         comment: r.redPenTip
                     )
                 }
@@ -1449,7 +1463,8 @@ final class AppStore: ObservableObject {
 
         target.status = "採点済み"
         target.gradedAt = Date()
-        if let img = imageData { target.imageJPEGData = img }
+        target.imageJPEGData = img
+        target.extraImageJPEGDatas = allImages.count > 1 ? Array(allImages.dropFirst()) : nil
         weeklyPrints[pIdx] = target
 
         // まちがいストックへ自動登録（認識不能エラーカードは除外、画像直接読み取り問題も含む）
@@ -1836,14 +1851,26 @@ final class AppStore: ObservableObject {
             feedbacks.append(fb)
         }
 
-        let normAns = normalizeMathText(studentAnswer).replacingOccurrences(of: " ", with: "")
-        let normExp = normalizeMathText(problem.answer).replacingOccurrences(of: " ", with: "")
-        let expNum = firstNumber(in: problem.answer)
-        let stuNum = firstNumber(in: studentAnswer)
-        let exactMatch = !normAns.isEmpty && (normExp.contains(normAns) || normAns.contains(normExp))
+        let stripPrefix: (String) -> String = { raw in
+            var s = normalizeMathText(raw).replacingOccurrences(of: " ", with: "")
+            for p in ["答え:", "答え：", "答え=", "こたえ:", "こたえ：", "こたえ=", "x=", "y=", "a="] {
+                if s.lowercased().hasPrefix(p) {
+                    s = String(s.dropFirst(p.count))
+                }
+            }
+            return s
+        }
+        let normAns = stripPrefix(studentAnswer)
+        let normExp = stripPrefix(problem.answer)
+        let evalAns = Self.evalArithmeticExprStatic(normAns)
+        let evalExp = Self.evalArithmeticExprStatic(normExp)
+        let exprMatch = evalAns != nil && evalExp != nil && abs(evalAns! - evalExp!) < 0.001
+        let exactMatch = !normAns.isEmpty && (normAns == normExp || exprMatch)
+        let expNum = (problem.answer.contains("/") || problem.answer.contains(",")) ? nil : firstNumber(in: normExp)
+        let stuNum = (studentAnswer.contains("/") || studentAnswer.contains(",")) ? nil : firstNumber(in: normAns)
         let numMatch = expNum != nil && stuNum != nil && abs(expNum! - stuNum!) < 0.001
-        let needsUnit = problem.answer.range(of: #"(円|cm|km|分|V|A|g|%|度)"#, options: .regularExpression) != nil
-        let hasUnit = studentAnswer.range(of: #"(円|cm|km|分|V|A|g|%|度)"#, options: .regularExpression) != nil
+        let needsUnit = problem.answer.range(of: #"(円|cm|km|m|分|時間|秒|V|A|g|kg|%|度|°|個|こ|本|人|枚)"#, options: .regularExpression) != nil
+        let hasUnit = studentAnswer.range(of: #"(円|cm|km|m|分|時間|秒|V|A|g|kg|%|度|°|個|こ|本|人|枚)"#, options: .regularExpression) != nil
 
         let mark: MarkStatus
         let tag: MistakeTag?
@@ -2567,6 +2594,28 @@ final class AppStore: ObservableObject {
             } else if let lm = lhsRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
                 let exprRaw = ns.substring(with: lm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let expected = evalArithmeticExpr(exprRaw) else { continue }
+                // 同じ行の「=」以降に [8] や (8) や 答え 8 がある場合を先にチェック
+                let matchEnd = lm.range.location + lm.range.length
+                if matchEnd < ns.length {
+                    let tail = ns.substring(from: matchEnd)
+                    let cleanedTail = tail
+                        .replacingOccurrences(of: "[", with: " ")
+                        .replacingOccurrences(of: "]", with: " ")
+                        .replacingOccurrences(of: "(", with: " ")
+                        .replacingOccurrences(of: ")", with: " ")
+                        .replacingOccurrences(of: "【", with: " ")
+                        .replacingOccurrences(of: "】", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let tailRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?)"#),
+                       let tm = tailRegex.firstMatch(in: cleanedTail, range: NSRange(location: 0, length: (cleanedTail as NSString).length))
+                    {
+                        let ansStr = (cleanedTail as NSString).substring(with: tm.range(at: 1))
+                        if let ans = evalArithmeticExpr(ansStr) {
+                            out.append(makeEvaluatedMathResult(id: "ocr-tail-\(idx)-\(out.count)", expr: exprRaw, expected: expected, ansStr: ansStr, ans: ans))
+                            continue
+                        }
+                    }
+                }
                 // 次の行（または「答え」ラベルを挟んだ2行下）にある箱の答えを探索
                 var matchedNextAns = false
                 for offset in 1...2 where idx + offset < normLines.count {
@@ -2592,11 +2641,11 @@ final class AppStore: ObservableObject {
                     problemId: "ocr-\(idx)-\(out.count)",
                     detectedQuestion: "\(prettyMathExpr(exprRaw)) = ?",
                     mark: .triangle,
-                    studentAnswerRead: "（答えの記入が見つかりません）",
-                    reason: "式「\(prettyMathExpr(exprRaw))」を読み取りましたが、答えが見つかりませんでした（正解は \(expStr)）。",
+                    studentAnswerRead: "（手書き解答を自動解読できませんでした）",
+                    reason: "式「\(prettyMathExpr(exprRaw))」を読み取りました（正解は \(expStr)）。手書き文字や解答欄の数字を読み取れなかった場合は、画像を明るく撮り直すか設定タブでGemini APIを有効にすると高精度に採点します。",
                     isHandwritingIssue: false,
                     mistakeTag: .careless,
-                    redPenTip: "答えを書こう（正解は \(expStr)）"
+                    redPenTip: "正解は \(expStr)（解答を確認）"
                 ))
             }
         }
@@ -2650,12 +2699,15 @@ final class AppStore: ObservableObject {
         if half.isEmpty { return true }
         let hasMathOp = half.contains("=") || half.contains("+") || half.contains("×") || half.contains("÷") || half.contains("°") || half.contains("度")
         if hasMathOp { return false }
-        let headerKeywords = ["名前", "なまえ", "氏名", "ふりがな", "出席番号", "年組", "組", "番", "月日", "年月日", "めあて", "得点", "点数", "てんすう", "確認テスト", "小テスト", "計算プリント"]
+        let headerKeywords = ["名前", "なまえ", "氏名", "ふりがな", "出席番号", "年組", "月日", "年月日", "めあて", "得点", "点数", "てんすう", "確認テスト", "小テスト", "計算プリント"]
         if headerKeywords.contains(where: { half.contains($0) }) {
             return true
         }
-        // 「5年 1組 12番」「10月5日」などのヘッダー行を除外
+        // 「5年 1組 12番」「1組 12番」「10月5日」などのヘッダー行のみ除外（文章題中の「組」「番」は残す）
         if half.range(of: #"^\d+\s*年(?:\s*\d+\s*組)?(?:\s*\d+\s*番)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if half.range(of: #"^\d+\s*組(?:\s*\d+\s*番)?$"#, options: .regularExpression) != nil {
             return true
         }
         if half.range(of: #"^\d+\s*月\s*\d+\s*日"#, options: .regularExpression) != nil {
@@ -2670,6 +2722,7 @@ final class AppStore: ObservableObject {
         )
         var result: [(numberLabel: String?, body: String)] = []
         var pendingLabel: String?
+        var leadContext: String = ""
         for raw in lines {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || isHeaderMetadataLine(trimmed) { continue }
@@ -2687,7 +2740,8 @@ final class AppStore: ObservableObject {
                 let body = ns.substring(with: m.range(at: 6)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !body.isEmpty {
                     pendingLabel = nil
-                    result.append((label, body))
+                    let fullBody = leadContext.isEmpty ? body : "\(leadContext) \(body)"
+                    result.append((label, fullBody))
                     continue
                 } else if let label {
                     // 「1」「(1)」「①」だけが単独行にある場合は次の行（角度図形や分数）をこの番号に紐づける
@@ -2696,11 +2750,18 @@ final class AppStore: ObservableObject {
                 }
             }
             if let pLabel = pendingLabel {
-                result.append((pLabel, trimmed))
+                let fullBody = leadContext.isEmpty ? trimmed : "\(leadContext) \(trimmed)"
+                result.append((pLabel, fullBody))
                 pendingLabel = nil
-            } else if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil, !result[lastIdx].body.contains("=") {
-                result[lastIdx].body += " / " + trimmed
+            } else if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil {
+                // 直前の番号付き問題の続きの文章行（複数行の文章題）を連結する
+                result[lastIdx].body += " \(trimmed)"
             } else {
+                // 番号より前にある大問リード文・問題文を保持して後続の問題に引き継ぐ（別問題としては追加しない）
+                let looksLikeProblemText = trimmed.contains("なさい") || trimmed.contains("求め") || trimmed.contains("答え") || trimmed.contains("でしょうか") || trimmed.contains("いくつ") || trimmed.contains("？") || trimmed.contains("?") || trimmed.contains("。") || trimmed.contains("図")
+                if looksLikeProblemText {
+                    leadContext = leadContext.isEmpty ? trimmed : "\(leadContext) \(trimmed)"
+                }
                 result.append((nil, trimmed))
             }
         }
@@ -2716,36 +2777,18 @@ final class AppStore: ObservableObject {
         let angles = degRegex.matches(in: half, range: NSRange(location: 0, length: ns.length))
             .compactMap { Double(ns.substring(with: $0.range(at: 1))) }
             .filter { $0 > 0 && $0 < 360 }
-        guard angles.count >= 2 && angles.count <= 5 else { return nil }
-        let sum = angles.reduce(0, +)
+        guard !angles.isEmpty else { return nil }
         let angleStr = angles.map { "\(formatMathNumber($0))°" }.joined(separator: "・")
-        if abs(sum - 180) < 0.01 || abs(sum - 90) < 0.01 || abs(sum - 360) < 0.01 {
-            let targetSum = formatMathNumber(sum)
-            return GradingResultItem(
-                problemId: id,
-                detectedQuestion: "\(label)：角度の問題（\(angleStr)）",
-                mark: .circle,
-                studentAnswerRead: angleStr,
-                reason: "\(label)の角度の合計がちょうど \(targetSum)° になっています！◯です！",
-                isHandwritingIssue: false,
-                mistakeTag: nil,
-                redPenTip: "角度の合計 \(targetSum)° バッチリ！"
-            )
-        }
-        if angles.count == 2 && sum < 180 {
-            let rem = formatMathNumber(180 - sum)
-            return GradingResultItem(
-                problemId: id,
-                detectedQuestion: "\(label)：角度の問題（\(angleStr)）",
-                mark: .triangle,
-                studentAnswerRead: angleStr,
-                reason: "\(label)の角度（\(angleStr)）を読み取りました。三角形の内角の和（180°）なら残りは \(rem)° です。",
-                isHandwritingIssue: false,
-                mistakeTag: .knowledge,
-                redPenTip: "180° − (\(angleStr)) = \(rem)°"
-            )
-        }
-        return nil
+        return GradingResultItem(
+            problemId: id,
+            detectedQuestion: "\(label)：角度の問題（読み取った角：\(angleStr)）",
+            mark: .triangle,
+            studentAnswerRead: angleStr,
+            reason: "\(label)の図形から角度（\(angleStr)）を読み取りました。図形の形（三角形180°・外角・直線180°・平行線など）を正確に判定するには設定タブでGemini APIを有効にしてください。",
+            isHandwritingIssue: false,
+            mistakeTag: .knowledge,
+            redPenTip: "角度 \(angleStr) を確認"
+        )
     }
 
     private func formatMathNumber(_ value: Double) -> String {
@@ -2779,6 +2822,10 @@ final class AppStore: ObservableObject {
     }
 
     private func evalArithmeticExpr(_ raw: String) -> Double? {
+        Self.evalArithmeticExprStatic(raw)
+    }
+
+    private static func evalArithmeticExprStatic(_ raw: String) -> Double? {
         let chars = Array(raw.filter { !$0.isWhitespace })
         var pos = 0
 
@@ -2884,44 +2931,33 @@ final class AppStore: ObservableObject {
     }
 
     private func callGeminiVisionGrade(
-        jpegData: Data,
-        ocrHintLines: [String],
+        images: [Data],
         apiKey: String
     ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
         let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
-        let uprightData = normalizedJPEGForAPI(jpegData)
-        let ocrHintSection = ocrHintLines.isEmpty
-            ? ""
-            : "\n【自社AIオンデバイスOCRの読み取り補助（誤読の可能性があるため必ず画像を正として確認すること）】\n\(ocrHintLines.prefix(20).joined(separator: "\n"))\n"
+        let uprightDatas = images.map { normalizedJPEGForAPI($0) }
 
         let prompt = """
         あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
-        アップロードされた画像に実際に写っている問題・図形・表・グラフ・箱（□・［ ］・（　））への穴埋め・文章題・生徒の手書き解答をすべて視覚的に読み取り、1問ずつ正確に採点してください。
+        添付されたプリント画像だけを目視して、写っている問題と生徒の手書き解答を1問ずつ正確に採点してください。
 
-        【対応すべき全教科・全問題形式（すべて絶対に認識・採点すること）】
-        1. 角度・図形・視覚問題：三角形の内角の和(180°)・外角・二等辺三角形/正三角形・四角形(360°)・多角形・直線(180°)・直角(90°)・対頂角/同位角/錯角・円周角・分度器・時計の針の角度・辺の長さ・面積・体積・円周/扇形(3.14やπ)・展開図・合同/相似・三平方の定理・座標・グラフ・比例/反比例・一次/二次関数・数直線・理科の回路図/実験図・社会の地図/雨温図/年表。図に描かれた角度・数値・記号・斜線部分を直接目視して必ず検算すること。
-        2. 分数・小数・計算・方程式：縦書き分数（分子/横線/分母）・帯分数・仮分数・約分・通分・小数⇔分数変換・余りのある割り算・筆算・虫食い筆算・累乗・平方根（√）・文字式・展開/因数分解・一次/連立/二次方程式・不等式・比・割合（％・割・分）・速さ・単位変換（mm/cm/m/km, g/kg, mL/dL/L, 秒/分/時間, cm²/m²/a/ha）・文章題・場合の数/確率。約分忘れも厳密にチェックすること。
-        3. 箱・空欄への穴埋め・解答欄（□・［ ］・（　）・ア/イ/ウ・下線部・線結び・記号選択）：問題のすぐ右横・すぐ下・別枠の解答箱に薄い鉛筆で手書きされた数字・分数・角度・語句・記号をすべて読み取り、1つずつ漏れなく採点すること。
-        4. 国語（漢字の読み書き・送り仮名・部首・語句・文法・読解・記述）・英語（単語・熟語・文法・空欄補充・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
+        【厳守ルール（問題文の精読・問題数の正確さ・角度検算を徹底すること）】
+        1. **問題文と条件を一字一句読む**：大問のリード文（「次の計算をしなさい」「右の図で直線アとイは平行です」「二等辺三角形ABCで〜」等）や各小問の文章題・単位・条件（小数第何位まで、約分、以上/未満など）を**最後まで省略せず正確に読み取り**、その条件を前提にして解いてください。`detectedQuestion` には読み取った問題文・式・必要な前提条件をそのまま記載してください。
+        2. **問題数の一致**：プリントに書かれた問題番号（`1`〜`4`、`(1)`〜`(4)`、`①`〜`④`、`問1`〜`問4` など）に対応する問題だけを、番号順に1つずつ `results` に出力してください。**1問を2つに分割したり、画像にない問題を追加したり、大問リード文そのものや「名前・年・組・番・日付・点数欄」を独立した問題として出力することは禁止です。**
+        3. **角度・図形の厳密検算**：問題文の条件と図形を両方見て、どの角が分かっているか・どの角（ア・x等）を求めるかを正確に読み取り、**使う図形の性質（三角形の内角の和180°／外角の定理／二等辺三角形の底角／四角形360°／直線180°／対頂角／平行線の同位角・錯角／直角90°）を明記して計算し、`correctAnswer` を確定させてから** 生徒の解答（`studentAnswerRead`）と比較してください。
+        4. **分数・箱の認識**：縦書き分数（分子・横線・分母）、帯分数、約分の有無、および問題の右横・下の解答箱（□・［ ］・（　））の中の手書き文字を正確に読み取ってください。
+        5. **他問題へのすり替え禁止**：画像に書かれていない問題へすり替えないでください。
 
-        【厳守ルール（最重要：左側の問題番号を基準に認識し、名前・番号欄は絶対に除外すること）】
-        1. **問題の認識方法**：問題の左側などに書かれている問題番号（`1`〜`4`、`(1)`〜`(4)`、`①`〜`④`、`1.`〜`4.`、`問1`〜`問4`、大問番号＋小問番号）を手がかりにして、プリントに写っているすべての問題を番号順に1問も飛ばさず results 配列に含めてください。
-        2. **除外すべき欄（絶対に含めない）**：プリント上部や隅にある **「名前」「なまえ」「氏名」「年・組・何番」「出席番号」「日付」「点数欄」「プリントのタイトル」** は問題ではないため、絶対に results に含めないでください。
-        3. **角度・分数・箱の認識**：各問題番号の右側・下側にある図形（三角形・直線・平行線・時計・分度器の角度）や縦書きの分数（分子・横線・分母）、および解答欄の箱（□・［ ］・（　））に書かれた手書きの答えを、必ず画像そのものを目視して読み取ってください。
-        4. **自己検算の必須化**：各問題について、**まず正しい模範解答（correctAnswer）を自分で計算・導出してから**、生徒の解答（studentAnswerRead）と比較して mark（○/△/×）を決定してください。
-        5. **補助OCRの扱い**：補助OCRテキストは角度図形・縦書き分数・箱の中の薄い鉛筆文字を見落とす場合があるため参考程度にとどめ、必ず画像上の実際の図・分数・筆跡を見て判断してください。
-        6. **他問題へのすり替え禁止**：画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
-        7. **detectedQuestion の書き方**：問題番号を含めて「1) 65°と70°の三角形の角ア」「2) 2/3 + 1/4」のように分かりやすく記載してください。
-        \(ocrHintSection)
-        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形・分数の内容","correctAnswer":"自分で検算した正しい模範解答","studentAnswerRead":"画像から読み取った生徒の解答","mark":"○|△|×","reason":"正誤の理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
+        JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"1) 〜","correctAnswer":"検算した正しい模範解答","studentAnswerRead":"画像から読み取った生徒の解答","mark":"○|△|×","reason":"使った公式・手順と正誤の理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
 
+        var partsList: [[String: Any]] = uprightDatas.map {
+            ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]]
+        }
+        partsList.append(["text": prompt])
         let body: [String: Any] = [
             "contents": [[
-                "parts": [
-                    ["inlineData": ["mimeType": "image/jpeg", "data": uprightData.base64EncodedString()]],
-                    ["text": prompt]
-                ]
+                "parts": partsList
             ]],
             "generationConfig": [
                 "responseMimeType": "application/json",
@@ -2980,13 +3016,14 @@ final class AppStore: ObservableObject {
             )
         }
 
-        let pins = mapped.filter { $0.mark != .circle }.prefix(3).enumerated().map { idx, r in
-            RedPenAnnotation(
+        let pins = mapped.filter { $0.mark != .circle }.prefix(5).enumerated().map { idx, r in
+            let numText = r.extractedProblemNumber.map { "\($0)番" } ?? "問\(idx + 1)"
+            return RedPenAnnotation(
                 id: "ai-pin-\(idx)",
                 problemId: r.problemId,
-                xRatio: 0.3 + Double(idx) * 0.2,
-                yRatio: 0.3 + Double(idx) * 0.2,
-                label: r.mark == .triangle ? "△ 惜しい" : "× チェック",
+                xRatio: 0.25 + Double(idx % 3) * 0.25,
+                yRatio: 0.22 + Double(idx) * 0.16,
+                label: "\(numText) \(r.mark == .triangle ? "△" : "×")",
                 comment: r.redPenTip
             )
         }

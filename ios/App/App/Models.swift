@@ -201,6 +201,32 @@ struct GradingResultItem: Codable, Identifiable, Equatable {
     var isHandwritingIssue: Bool
     var mistakeTag: MistakeTag?
     var redPenTip: String
+
+    var extractedProblemNumber: Int? {
+        Self.extractProblemNumber(from: detectedQuestion)
+    }
+
+    static func extractProblemNumber(from raw: String?) -> Int? {
+        guard let raw else { return nil }
+        let half = (raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !half.isEmpty else { return nil }
+        let circled: [Character: Int] = [
+            "①": 1, "②": 2, "③": 3, "④": 4, "⑤": 5, "⑥": 6, "⑦": 7, "⑧": 8, "⑨": 9, "⑩": 10,
+            "⑪": 11, "⑫": 12, "⑬": 13, "⑭": 14, "⑮": 15, "⑯": 16, "⑰": 17, "⑱": 18, "⑲": 19, "⑳": 20
+        ]
+        if let first = half.first, let cNum = circled[first] {
+            return cNum
+        }
+        let pattern = #"^(?:問題|問|Q|q)?\s*[\(\[]?(\d{1,2})[\)\]\.．:：番]?(?:\s|$|：|:|\)|\]|番)"#
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let m = regex.firstMatch(in: half, range: NSRange(location: 0, length: (half as NSString).length)),
+           m.range(at: 1).location != NSNotFound
+        {
+            return Int((half as NSString).substring(with: m.range(at: 1)))
+        }
+        return nil
+    }
 }
 
 struct DailyPrint: Codable, Identifiable, Equatable {
@@ -214,10 +240,15 @@ struct DailyPrint: Codable, Identifiable, Equatable {
     var status: String // "未印刷" | "印刷済み" | "採点済み"
     var gradedAt: Date?
     var imageJPEGData: Data?
+    var extraImageJPEGDatas: [Data]? = nil
     var gradingResults: [GradingResultItem]?
     var marginComment: String?
     var hanamaruEarned: Bool?
     var redPenAnnotations: [RedPenAnnotation]?
+
+    var allImageJPEGDatas: [Data] {
+        ([imageJPEGData].compactMap { $0 }) + (extraImageJPEGDatas ?? [])
+    }
 }
 
 struct WrongProblemRecord: Codable, Identifiable, Equatable {
