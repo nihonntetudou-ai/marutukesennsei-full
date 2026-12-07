@@ -12,6 +12,7 @@
 		A10000022B00000100000001 /* RedPenAndGlassUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000022B00000100000001 /* RedPenAndGlassUI.swift */; };
 		A10000032B00000100000001 /* NativeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000032B00000100000001 /* NativeEngine.swift */; };
 		A10000042B00000100000001 /* PrintsAndGradingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000042B00000100000001 /* PrintsAndGradingViews.swift */; };
+		A10000092B00000100000001 /* CurriculumCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000092B00000100000001 /* CurriculumCatalog.swift */; };
 		A10000052B00000100000001 /* WrongAndReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000052B00000100000001 /* WrongAndReportViews.swift */; };
 		A10000062B00000100000001 /* AdviceNotesSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */; };
 		A10000072B00000100000001 /* MarutsukeSenseiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000072B00000100000001 /* MarutsukeSenseiApp.swift */; };
@@ -26,6 +27,7 @@
 		A20000022B00000100000001 /* RedPenAndGlassUI.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RedPenAndGlassUI.swift; sourceTree = "<group>"; };
 		A20000032B00000100000001 /* NativeEngine.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeEngine.swift; sourceTree = "<group>"; };
 		A20000042B00000100000001 /* PrintsAndGradingViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PrintsAndGradingViews.swift; sourceTree = "<group>"; };
+		A20000092B00000100000001 /* CurriculumCatalog.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CurriculumCatalog.swift; sourceTree = "<group>"; };
 		A20000052B00000100000001 /* WrongAndReportViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WrongAndReportViews.swift; sourceTree = "<group>"; };
 		A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AdviceNotesSettingsViews.swift; sourceTree = "<group>"; };
 		A20000072B00000100000001 /* MarutsukeSenseiApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MarutsukeSenseiApp.swift; sourceTree = "<group>"; };
@@ -67,6 +69,7 @@
 				A20000032B00000100000001 /* NativeEngine.swift */,
 				A20000022B00000100000001 /* RedPenAndGlassUI.swift */,
 				A20000042B00000100000001 /* PrintsAndGradingViews.swift */,
+				A20000092B00000100000001 /* CurriculumCatalog.swift */,
 				A20000052B00000100000001 /* WrongAndReportViews.swift */,
 				A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -156,6 +159,7 @@
 				A10000022B00000100000001 /* RedPenAndGlassUI.swift in Sources */,
 				A10000032B00000100000001 /* NativeEngine.swift in Sources */,
 				A10000042B00000100000001 /* PrintsAndGradingViews.swift in Sources */,
+				A10000092B00000100000001 /* CurriculumCatalog.swift in Sources */,
 				A10000052B00000100000001 /* WrongAndReportViews.swift in Sources */,
 				A10000062B00000100000001 /* AdviceNotesSettingsViews.swift in Sources */,
 				A10000072B00000100000001 /* MarutsukeSenseiApp.swift in Sources */,
@@ -233,7 +237,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -256,7 +260,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

@@ -1583,6 +1583,20 @@ struct UnderstandingTestSheet: View {
                 }
             }
 
+            if isWritableQuestion(subject: prob.subject, question: prob.question) {
+                InlineHandwritingAnswerPad(
+                    title: prob.subject == .math ? "✍️ 計算・途中式を手書きする（書く問題）" : "✍️ 漢字・ことばを手書きする（書く問題）",
+                    recognizedText: Binding(
+                        get: { answersMap[prob.id] ?? "" },
+                        set: { answersMap[prob.id] = $0 }
+                    ),
+                    stepsText: Binding(
+                        get: { stepsMap[prob.id] ?? "" },
+                        set: { stepsMap[prob.id] = $0 }
+                    )
+                )
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("途中式（1行ずつ書くと何行目が違うか判定！）")
                     .font(.caption2.bold())
@@ -1896,6 +1910,7 @@ struct BookshelfTabView: View {
     @EnvironmentObject var store: AppStore
 
     @State private var subjectFilter: Subject? = nil
+    @State private var selectedUnitId: String? = nil
     @State private var selectedTextbook: [String: String] = (UserDefaults.standard.dictionary(forKey: "marutsuke_ios_textbooks") as? [String: String]) ?? [:]
     @State private var clearedIds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "marutsuke_ios_cleared_drills") ?? [])
     @State private var activeBook: NativeDrillBook? = nil
@@ -2031,6 +2046,60 @@ struct BookshelfTabView: View {
                         .padding(14)
                         .officialGlassCard(cornerRadius: 18)
 
+                        // 学習指導要領 単元選択UI ＋ 図解プレビュー
+                        let activeSubj = subjectFilter ?? .math
+                        let currUnits = CurriculumMasterCatalog.units(for: store.settings.grade, subject: activeSubj)
+                        if !currUnits.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("\(store.settings.grade.rawValue) \(activeSubj.rawValue) の単元を選ぶ（学習指導要領準拠）")
+                                    .font(.caption.weight(.black))
+                                    .foregroundStyle(Color.redPen)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(currUnits) { u in
+                                            let isChosen = (selectedUnitId ?? currUnits.first?.id) == u.id
+                                            Button {
+                                                selectedUnitId = u.id
+                                            } label: {
+                                                Text(u.unitName)
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 6)
+                                                    .background(isChosen ? Color.redPen : Color.white, in: Capsule())
+                                                    .foregroundStyle(isChosen ? .white : .primary)
+                                                    .overlay(Capsule().stroke(isChosen ? Color.redPen : Color.black.opacity(0.12), lineWidth: 1))
+                                            }
+                                        }
+                                    }
+                                }
+                                if let chosen = currUnits.first(where: { $0.id == (selectedUnitId ?? currUnits.first?.id) }) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if !chosen.keywords.isEmpty {
+                                            Text("重要キーワード：\(chosen.keywords.joined(separator: " / "))")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if !chosen.representativeTexts.isEmpty {
+                                            Text("代表教材：\(chosen.representativeTexts.joined(separator: "・"))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        ForEach(chosen.summaryPoints, id: \.self) { pt in
+                                            Text("• \(pt)")
+                                                .font(.caption)
+                                        }
+                                        if let dk = chosen.diagramKind {
+                                            TextbookDiagramView(kind: dk)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                            .padding(12)
+                            .officialGlassCard(cornerRadius: 16)
+                        }
+
                         // 本棚グリッド
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                             ForEach(booksForGrade) { book in
@@ -2144,7 +2213,18 @@ struct BookshelfTabView: View {
                                         }
                                     }
 
-                                    TextField("こたえを入力", text: Binding(
+                                    if isWritableQuestion(subject: book.subject, question: q.question) {
+                                        InlineHandwritingAnswerPad(
+                                            title: book.subject == .math ? "✍️ 計算・答えを手書きする（書く問題）" : "✍️ 漢字・ことばを手書きする（書く問題）",
+                                            recognizedText: Binding(
+                                                get: { userAnswers[q.id] ?? "" },
+                                                set: { userAnswers[q.id] = $0 }
+                                            ),
+                                            stepsText: nil
+                                        )
+                                    }
+
+                                    TextField("こたえを入力（手書き認識も自動反映）", text: Binding(
                                         get: { userAnswers[q.id] ?? "" },
                                         set: { userAnswers[q.id] = $0 }
                                     ))
@@ -2251,20 +2331,27 @@ private struct RealTextbookReaderView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
-                        let units = Self.curriculumUnits(grade: grade, subject: book.subject)
+                        let units = CurriculumMasterCatalog.units(for: grade, subject: book.subject)
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(units.enumerated()), id: \.offset) { idx, item in
+                                ForEach(Array(units.enumerated()), id: \.element.id) { idx, item in
                                     HStack(alignment: .top, spacing: 8) {
                                         Text("\(idx + 1)")
                                             .font(.caption2.weight(.black))
                                             .frame(width: 20, height: 20)
                                             .background(inkAccent.opacity(0.14), in: Circle())
                                             .foregroundStyle(inkAccent)
-                                        Text(item)
-                                            .font(.caption)
-                                            .foregroundStyle(.primary)
-                                            .fixedSize(horizontal: false, vertical: true)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.unitName)
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.primary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            if !item.keywords.isEmpty {
+                                                Text(item.keywords.joined(separator: "・"))
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
                                     }
                                     .padding(.vertical, 2)
                                 }
@@ -2303,6 +2390,10 @@ private struct RealTextbookReaderView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(inkAccent.opacity(0.28), lineWidth: 1))
+                            }
+
+                            if let diagram = CurriculumMasterCatalog.units(for: grade, subject: book.subject).compactMap(\.diagramKind).first {
+                                TextbookDiagramView(kind: diagram, accent: inkAccent)
                             }
                         }
                     }
@@ -2527,5 +2618,78 @@ private struct RealTextbookReaderView: View {
                 "定期テスト・実力テスト頻出パターンのまとめ"
             ]
         }
+    }
+}
+
+private func isWritableQuestion(subject: Subject, question: String) -> Bool {
+    if subject == .math { return true }
+    let writeKeywords = ["漢字", "かん字", "書いて", "書きなさい", "かきなさい", "書こう", "計算", "=", "+", "×", "÷", "＋", "−"]
+    return writeKeywords.contains(where: { question.contains($0) })
+}
+
+private struct InlineHandwritingAnswerPad: View {
+    @EnvironmentObject var store: AppStore
+    let title: String
+    @Binding var recognizedText: String
+    var stepsText: Binding<String>? = nil
+
+    @State private var strokes: [DrawnStroke] = []
+    @State private var isRecognizing: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(Color.redPen)
+
+            HandwritingCanvasView(strokes: $strokes)
+                .frame(height: 185)
+
+            Button {
+                guard !strokes.isEmpty,
+                      let imgData = HandwritingCanvasView.renderToJPEG(strokes: strokes) else {
+                    store.showToast("先に手書きで書いてください")
+                    return
+                }
+                isRecognizing = true
+                Task {
+                    let lines = await store.recognizeTextLines(from: imgData)
+                    let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !joined.isEmpty {
+                        if let stepsText, lines.count > 1 {
+                            stepsText.wrappedValue = joined
+                        }
+                        if let lastLine = lines.last {
+                            let clean = lastLine.components(separatedBy: "=").last?
+                                .trimmingCharacters(in: .whitespacesAndNewlines) ?? lastLine
+                            recognizedText = clean.isEmpty ? joined : clean
+                        } else {
+                            recognizedText = joined
+                        }
+                        store.showToast("手書きを読み取りました：\(recognizedText)")
+                    } else {
+                        store.showToast("文字を読み取れませんでした。大きくはっきり書いてみてください")
+                    }
+                    isRecognizing = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isRecognizing {
+                        ProgressView().scaleEffect(0.8)
+                    } else {
+                        Image(systemName: "text.viewfinder")
+                    }
+                    Text(isRecognizing ? "手書きを解読中..." : "書いた文字を認識して入力")
+                }
+                .font(.caption.bold())
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(Color.redPen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(Color.redPen)
+            }
+            .disabled(isRecognizing)
+        }
+        .padding(8)
+        .background(Color(red: 0.99, green: 0.98, blue: 0.96), in: RoundedRectangle(cornerRadius: 10))
     }
 }

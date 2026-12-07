@@ -726,37 +726,90 @@ final class AppStore: ObservableObject {
     }
 
     private func callGeminiJSON(prompt: String, apiKey: String) async throws -> Data {
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
-        let body: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
-            "generationConfig": [
-                "responseMimeType": "application/json",
-                "temperature": 0.6,
-                "thinkingConfig": ["thinkingBudget": 0]
-            ]
-        ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 22
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
-            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
-        }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let candidates = json?["candidates"] as? [[String: Any]]
-        let content = candidates?.first?["content"] as? [String: Any]
-        let parts = content?["parts"] as? [[String: Any]]
-        let nonThought = (parts ?? []).compactMap { p -> String? in
-            if (p["thought"] as? Bool) == true { return nil }
-            return p["text"] as? String
-        }.joined(separator: "\n")
-        let text = Self.extractCleanJSON(nonThought.isEmpty ? "[]" : nonThought)
+        let rawText = try await sendGeminiGenerateContent(
+            parts: [["text": prompt]],
+            apiKey: apiKey,
+            temperature: 0.6,
+            maxOutputTokens: 8192,
+            preferThinkingBudget: nil,
+            timeout: 28
+        )
+        let text = Self.extractCleanJSON(rawText.isEmpty ? "[]" : rawText)
         return Data(text.utf8)
+    }
+
+    private func sendGeminiGenerateContent(
+        parts: [[String: Any]],
+        apiKey: String,
+        temperature: Double,
+        maxOutputTokens: Int,
+        preferThinkingBudget: Int?,
+        timeout: TimeInterval
+    ) async throws -> String {
+        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty else {
+            throw NSError(domain: "GeminiAPI", code: 400, userInfo: [NSLocalizedDescriptionKey: "APIキーが空です"])
+        }
+
+        var attempts: [(model: String, thinking: Int?)] = [("gemini-2.5-flash", preferThinkingBudget)]
+        if preferThinkingBudget != nil {
+            attempts.append(("gemini-2.5-flash", nil))
+        }
+        attempts.append(("gemini-2.0-flash", nil))
+
+        var lastError: Error?
+        for attempt in attempts {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(attempt.model):generateContent") else { continue }
+            var genConfig: [String: Any] = [
+                "responseMimeType": "application/json",
+                "temperature": temperature,
+                "maxOutputTokens": maxOutputTokens
+            ]
+            if let tb = attempt.thinking {
+                genConfig["thinkingConfig"] = ["thinkingBudget": tb]
+            }
+            let body: [String: Any] = [
+                "contents": [["parts": parts]],
+                "generationConfig": genConfig
+            ]
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = timeout
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(cleanKey, forHTTPHeaderField: "x-goog-api-key")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+                    lastError = NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+                    // APIキー自体が無効(401/403)なら即終了、400/404/429/5xxは次のフォールバックへ
+                    if http.statusCode == 401 || http.statusCode == 403 {
+                        throw lastError!
+                    }
+                    continue
+                }
+                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let candidates = json?["candidates"] as? [[String: Any]]
+                let content = candidates?.first?["content"] as? [String: Any]
+                let respParts = content?["parts"] as? [[String: Any]]
+                let nonThought = (respParts ?? []).compactMap { p -> String? in
+                    if (p["thought"] as? Bool) == true { return nil }
+                    return p["text"] as? String
+                }.joined(separator: "\n")
+                if !nonThought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return nonThought
+                }
+            } catch {
+                lastError = error
+                if (error as NSError).code == 401 || (error as NSError).code == 403 {
+                    throw error
+                }
+            }
+        }
+        throw lastError ?? NSError(domain: "GeminiAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: "Gemini APIからの応答を取得できませんでした"])
     }
 
     private static func extractCleanJSON(_ raw: String) -> String {
@@ -781,11 +834,13 @@ final class AppStore: ObservableObject {
     private func callGeminiCreateAndVerifyWeek(settings: StudySettings, apiKey: String) async throws -> [DailyPrint] {
         let activeSubjs = settings.subjects.isEmpty ? Subject.allCases : settings.subjects
         let subjStr = activeSubjs.map(\.rawValue).joined(separator: "、")
+        let currRule = CurriculumMasterCatalog.buildCurriculumPrompt(grade: settings.grade, subject: activeSubjs.first ?? .math, unit: nil)
         let createPrompt = """
         あなたは「丸つけ先生」のAI問題作成講師です。
         対象試験:\(settings.targetExam.examTitle) / 学年:\(settings.grade.rawValue) / 難易度:\(settings.difficulty.rawValue) / 1日\(settings.dailyProblemCount)問 / 教科:\(subjStr)
         教科バランス方針:\(settings.subjectBalance.rawValue)
         算数・数学の出題スタイル:\(settings.mathStyle.rawValue)
+        \(currRule)
         7日分の完全オリジナル問題を作成してください。
         【厳守】7日間の全問題で同じ問題・酷似した重複は絶対禁止です。1問ごとに異なる数値・題材で作ってください。
         JSON配列形式: [{"dayIndex":1,"problems":[{"subject":"教科名","unit":"単元","akitaTag":"\(settings.targetExam.tagPrefix)対策タグ","question":"問題文","hint":"ヒント","answer":"正解","explanation":"解説","estimatedMinutes":6}]}]
@@ -2079,8 +2134,9 @@ final class AppStore: ObservableObject {
 
     // MARK: - オンデバイス Vision OCR & 数式解析
 
-    private func recognizeTextLines(from imageData: Data) async -> [String] {
-        guard let uiImage = UIImage(data: imageData), let cgImage = uiImage.cgImage else { return [] }
+    func recognizeTextLines(from imageData: Data) async -> [String] {
+        let safeData = normalizedJPEGForAPI(imageData)
+        guard let uiImage = UIImage(data: safeData) ?? UIImage(data: imageData), let cgImage = uiImage.cgImage else { return [] }
         let cgOrientation: CGImagePropertyOrientation = {
             switch uiImage.imageOrientation {
             case .up: return .up
@@ -2223,7 +2279,13 @@ final class AppStore: ObservableObject {
                 do {
                     try handler.perform([request])
                 } catch {
-                    resumeOnce([])
+                    // .accurate で失敗した場合（例：Simulator/e5rtError）は .fast でリトライする
+                    request.recognitionLevel = .fast
+                    do {
+                        try handler.perform([request])
+                    } catch {
+                        resumeOnce([])
+                    }
                 }
             }
         }
@@ -2934,19 +2996,19 @@ final class AppStore: ObservableObject {
         images: [Data],
         apiKey: String
     ) async throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
         let uprightDatas = images.map { normalizedJPEGForAPI($0) }
 
         let prompt = """
         あなたは日本の小中学生向け学習アプリ「丸つけ先生」の赤ペン採点AIです。
-        添付されたプリント画像だけを目視して、写っている問題と生徒の手書き解答を1問ずつ正確に採点してください。
+        添付されたプリント画像の隅々（問題欄・解答箱・『答え』『Answer』『こたえ』欄・余白の計算・別ページの解答など）を**すべて確認**し、写っている問題と生徒の手書き解答を1問ずつ正確に丸つけしてください。
 
-        【厳守ルール（問題文の精読・問題数の正確さ・角度検算を徹底すること）】
-        1. **問題文と条件を一字一句読む**：大問のリード文（「次の計算をしなさい」「右の図で直線アとイは平行です」「二等辺三角形ABCで〜」等）や各小問の文章題・単位・条件（小数第何位まで、約分、以上/未満など）を**最後まで省略せず正確に読み取り**、その条件を前提にして解いてください。`detectedQuestion` には読み取った問題文・式・必要な前提条件をそのまま記載してください。
-        2. **問題数の一致**：プリントに書かれた問題番号（`1`〜`4`、`(1)`〜`(4)`、`①`〜`④`、`問1`〜`問4` など）に対応する問題だけを、番号順に1つずつ `results` に出力してください。**1問を2つに分割したり、画像にない問題を追加したり、大問リード文そのものや「名前・年・組・番・日付・点数欄」を独立した問題として出力することは禁止です。**
-        3. **角度・図形の厳密検算**：問題文の条件と図形を両方見て、どの角が分かっているか・どの角（ア・x等）を求めるかを正確に読み取り、**使う図形の性質（三角形の内角の和180°／外角の定理／二等辺三角形の底角／四角形360°／直線180°／対頂角／平行線の同位角・錯角／直角90°）を明記して計算し、`correctAnswer` を確定させてから** 生徒の解答（`studentAnswerRead`）と比較してください。
-        4. **分数・箱の認識**：縦書き分数（分子・横線・分母）、帯分数、約分の有無、および問題の右横・下の解答箱（□・［ ］・（　））の中の手書き文字を正確に読み取ってください。
-        5. **他問題へのすり替え禁止**：画像に書かれていない問題へすり替えないでください。
+        【厳守ルール（プリント全体確認・箱とAnswer欄・問題文精読・角度検算）】
+        1. **プリント全体と解答欄・Answer欄をすべて見る**：問題の横や下にある解答箱（□・［ ］・（　））や「答え」「Answer」「こたえ」「解答欄」と書かれた場所、さらに別画像や端の模範解答・答え欄がある場合はそれもすべて確認して照合してください。
+        2. **問題文と条件を一字一句読む**：大問のリード文（「次の計算をしなさい」「右の図で直線アとイは平行です」「二等辺三角形ABCで〜」等）や各小問の文章題・単位・条件（小数第何位まで、約分、以上/未満など）を**最後まで省略せず正確に読み取り**、その条件を前提にして解いてください。`detectedQuestion` には読み取った問題文・式・必要な前提条件をそのまま記載してください。
+        3. **問題数の一致**：プリントに書かれた問題番号（`1`〜`4`、`(1)`〜`(4)`、`①`〜`④`、`問1`〜`問4` など）に対応する問題だけを、番号順に1つずつ `results` に出力してください。**1問を2つに分割したり、画像にない問題を追加したり、大問リード文そのものや「名前・年・組・番・日付・点数欄」を独立した問題として出力することは禁止です。**
+        4. **角度・図形の厳密検算**：問題文の条件と図形を両方見て、どの角が分かっているか・どの角（ア・x等）を求めるかを正確に読み取り、**使う図形の性質（三角形の内角の和180°／外角の定理／二等辺三角形の底角／四角形360°／直線180°／対頂角／平行線の同位角・錯角／直角90°）を明記して計算し、`correctAnswer` を確定させてから** 生徒の解答（`studentAnswerRead`）と比較してください。
+        5. **分数・漢字・手書きの認識**：縦書き分数（分子・横線・分母）、帯分数、約分の有無、漢字のトメ・ハネや読み、計算過程も丁寧に確認してください。
+        6. **他問題へのすり替え禁止**：画像に書かれていない問題へすり替えないでください。
 
         JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"1) 〜","correctAnswer":"検算した正しい模範解答","studentAnswerRead":"画像から読み取った生徒の解答","mark":"○|△|×","reason":"使った公式・手順と正誤の理由","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
@@ -2955,64 +3017,55 @@ final class AppStore: ObservableObject {
             ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]]
         }
         partsList.append(["text": prompt])
-        let body: [String: Any] = [
-            "contents": [[
-                "parts": partsList
-            ]],
-            "generationConfig": [
-                "responseMimeType": "application/json",
-                "temperature": 0.0,
-                "maxOutputTokens": 8192,
-                "thinkingConfig": ["thinkingBudget": 2048]
-            ]
-        ]
 
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 45
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let rawText = try await sendGeminiGenerateContent(
+            parts: partsList,
+            apiKey: apiKey,
+            temperature: 0.0,
+            maxOutputTokens: 8192,
+            preferThinkingBudget: 2048,
+            timeout: 60
+        )
+        return try Self.parseVisionGradeResponse(rawText)
+    }
 
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
-            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+    static func parseVisionGradeResponse(_ rawText: String) throws -> (results: [GradingResultItem], marginComment: String, annotations: [RedPenAnnotation]) {
+        let cleanText = extractCleanJSON(rawText)
+        let data = Data(cleanText.utf8)
+        let jsonAny = try JSONSerialization.jsonObject(with: data)
+
+        func strVal(_ any: Any?) -> String? {
+            if let s = any as? String { return s }
+            if let n = any as? NSNumber { return n.stringValue }
+            return nil
         }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let candidates = json?["candidates"] as? [[String: Any]]
-        let content = candidates?.first?["content"] as? [String: Any]
-        let parts = content?["parts"] as? [[String: Any]]
-        // thinkingBudget > 0 の場合 parts[0] が thought: true になるため、思考パートを除外して本体JSONを取得する
-        let nonThoughtTexts = (parts ?? []).compactMap { part -> String? in
-            if (part["thought"] as? Bool) == true { return nil }
-            return part["text"] as? String
-        }
-        let rawText = nonThoughtTexts.joined(separator: "\n")
-        let cleanText = Self.extractCleanJSON(rawText)
-        let decoded = try JSONDecoder().decode(VisionGradeResponse.self, from: Data(cleanText.utf8))
-        let rawItems = decoded.results ?? []
 
-        let mapped: [GradingResultItem] = rawItems.enumerated().map { idx, it in
-            let mkStr = (it.mark ?? "△").trimmingCharacters(in: .whitespacesAndNewlines)
+        let dictObj = jsonAny as? [String: Any]
+        let rawArray: [[String: Any]] = (dictObj?["results"] as? [[String: Any]])
+            ?? (jsonAny as? [[String: Any]])
+            ?? []
+        let marginComment = strVal(dictObj?["marginComment"]) ?? "よく頑張りました！"
+
+        let mapped: [GradingResultItem] = rawArray.enumerated().map { idx, it in
+            let mkStr = (strVal(it["mark"]) ?? "△").trimmingCharacters(in: .whitespacesAndNewlines)
             let m: MarkStatus = (["○", "◯", "〇", "O", "o", "正解", "✓"].contains(mkStr)) ? .circle
                 : (["△", "▲", "惜しい"].contains(mkStr) ? .triangle : .cross)
-            let tag = MistakeTag(rawValue: it.mistakeTag ?? "") ?? .careless
-            let ansRead = it.studentAnswerRead ?? "（解読結果なし）"
-            let baseRsn = it.reason ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
-            let rsn = (m != .circle && !(it.correctAnswer ?? "").isEmpty && !baseRsn.contains(it.correctAnswer ?? ""))
-                ? "【正解：\(it.correctAnswer ?? "")】\(baseRsn)"
+            let tag = MistakeTag(rawValue: strVal(it["mistakeTag"]) ?? "") ?? .careless
+            let ansRead = strVal(it["studentAnswerRead"]) ?? "（解読結果なし）"
+            let correctAns = strVal(it["correctAnswer"]) ?? ""
+            let baseRsn = strVal(it["reason"]) ?? (m == .circle ? "正解です！" : "解き方を確認しよう")
+            let rsn = (m != .circle && !correctAns.isEmpty && !baseRsn.contains(correctAns))
+                ? "【正解：\(correctAns)】\(baseRsn)"
                 : baseRsn
             return GradingResultItem(
                 problemId: "img-\(idx)-\(UUID().uuidString.prefix(5))",
-                detectedQuestion: it.detectedQuestion,
+                detectedQuestion: strVal(it["detectedQuestion"]),
                 mark: m,
                 studentAnswerRead: ansRead,
                 reason: rsn,
                 isHandwritingIssue: false,
                 mistakeTag: m == .circle ? nil : tag,
-                redPenTip: it.redPenTip ?? rsn
+                redPenTip: strVal(it["redPenTip"]) ?? rsn
             )
         }
 
@@ -3027,6 +3080,6 @@ final class AppStore: ObservableObject {
                 comment: r.redPenTip
             )
         }
-        return (mapped, decoded.marginComment ?? "よく頑張りました！", pins)
+        return (mapped, marginComment, pins)
     }
 }
