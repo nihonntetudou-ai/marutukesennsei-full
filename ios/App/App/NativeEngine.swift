@@ -1385,24 +1385,27 @@ final class AppStore: ObservableObject {
                 target.marginComment = "画像から文字を読み取れませんでした"
                 target.redPenAnnotations = []
             } else {
-                let meaningfulLines = ocrLines
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                    .prefix(10)
-                target.gradingResults = meaningfulLines.enumerated().map { idx, line in
-                    GradingResultItem(
+                // 名前・年組番などのヘッダーを除外し、左側の問題番号（1〜4、(1)〜(4)、①〜④等）ごとに問題を整理して表示・角度検算
+                let filtered = Self.extractNumberedProblemLines(ocrLines)
+                let items: [GradingResultItem] = filtered.enumerated().map { idx, entry in
+                    let label = entry.numberLabel ?? "問\(idx + 1)"
+                    if let angleRes = evaluateSingleAngleLine(entry.body, label: label, id: "ocr-num-\(idx)") {
+                        return angleRes
+                    }
+                    return GradingResultItem(
                         problemId: "ocr-line-\(idx)-\(UUID().uuidString.prefix(4))",
-                        detectedQuestion: line,
+                        detectedQuestion: "\(label)：\(entry.body)",
                         mark: .triangle,
-                        studentAnswerRead: line,
-                        reason: "自社AIが画像から「\(line)」を読み取りました。計算式は「式 = 答え」の形で自動○×採点し、文章題・漢字・英語はGemini API有効時に詳細採点します。",
+                        studentAnswerRead: entry.body,
+                        reason: "左側の番号「\(label)」から問題「\(entry.body)」を読み取りました。角度図形や複雑な分数の自動○×採点は設定タブでGemini APIを有効にするとさらに高精度になります。",
                         isHandwritingIssue: false,
                         mistakeTag: .knowledge,
-                        redPenTip: "画像から読み取り済み"
+                        redPenTip: "\(label) を読み取り済み"
                     )
                 }
+                target.gradingResults = items
                 target.hanamaruEarned = false
-                target.marginComment = "自社AIが画像内の\(meaningfulLines.count)行を読み取りました"
+                target.marginComment = "自社AIが\(items.count)問を読み取りました（名前・番号欄は除外）"
                 target.redPenAnnotations = []
             }
         }
@@ -2194,7 +2197,7 @@ final class AppStore: ObservableObject {
         let normalize: (String) -> String = { raw in
             let half = raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw
             let stripped = half.replacingOccurrences(
-                of: #"^\s*(?:[qQ問]?\d+[).．:]\s*|\(\d+\)\s*|[①-⑳]\s*)"#,
+                of: #"^\s*(?:[qQ問]?\d{1,2}[).．:]\s*|\(\d{1,2}\)\s*|\[?\d{1,2}\]\s*|[①-⑳]\s*|[1-9]\d?\s{2,})"#,
                 with: "",
                 options: .regularExpression
             )
@@ -2297,7 +2300,9 @@ final class AppStore: ObservableObject {
             return s
         }
 
-        let normLines = lines.map(normalize)
+        let normLines = lines
+            .filter { !Self.isHeaderMetadataLine($0) }
+            .map(normalize)
         var consumedIndices = Set<Int>()
         for (idx, line) in normLines.enumerated() {
             if consumedIndices.contains(idx) { continue }
@@ -2602,6 +2607,101 @@ final class AppStore: ObservableObject {
         return out
     }
 
+    private static func isHeaderMetadataLine(_ raw: String) -> Bool {
+        let half = (raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if half.isEmpty { return true }
+        let hasMathOp = half.contains("=") || half.contains("+") || half.contains("×") || half.contains("÷") || half.contains("°") || half.contains("度")
+        if hasMathOp { return false }
+        let headerKeywords = ["名前", "なまえ", "氏名", "ふりがな", "出席番号", "年組", "組", "番", "月日", "年月日", "めあて", "得点", "点数", "てんすう", "確認テスト", "小テスト", "計算プリント"]
+        if headerKeywords.contains(where: { half.contains($0) }) {
+            return true
+        }
+        // 「5年 1組 12番」「10月5日」などのヘッダー行を除外
+        if half.range(of: #"^\d+\s*年(?:\s*\d+\s*組)?(?:\s*\d+\s*番)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if half.range(of: #"^\d+\s*月\s*\d+\s*日"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    private static func extractNumberedProblemLines(_ lines: [String]) -> [(numberLabel: String?, body: String)] {
+        let numPrefixRegex = try? NSRegularExpression(
+            pattern: #"^\s*(?:([qQ問]?\d{1,2})[).．:]\s*|(\(\d{1,2}\))\s*|(\[\d{1,2}\])\s*|([①-⑳])\s*|([1-9]\d?)\s{2,})(.+)$"#
+        )
+        var result: [(numberLabel: String?, body: String)] = []
+        for raw in lines {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || isHeaderMetadataLine(trimmed) { continue }
+            let half = trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed
+            let ns = half as NSString
+            if let regex = numPrefixRegex,
+               let m = regex.firstMatch(in: half, range: NSRange(location: 0, length: ns.length))
+            {
+                var label: String?
+                for idx in 1...5 where m.range(at: idx).location != NSNotFound {
+                    let token = ns.substring(with: m.range(at: idx))
+                    label = token.hasPrefix("問") ? token : "問\(token.trimmingCharacters(in: CharacterSet(charactersIn: "()[]qQ")))"
+                    break
+                }
+                let body = ns.substring(with: m.range(at: 6)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !body.isEmpty {
+                    result.append((label, body))
+                    continue
+                }
+            }
+            if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil, !result[lastIdx].body.contains("=") {
+                result[lastIdx].body += " / " + trimmed
+            } else {
+                result.append((nil, trimmed))
+            }
+        }
+        return Array(result.prefix(20))
+    }
+
+    private func evaluateSingleAngleLine(_ body: String, label: String, id: String) -> GradingResultItem? {
+        let half = body.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? body
+        guard half.contains("°") || half.contains("度") || half.contains("角") || half.contains("∠"),
+              let degRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)\s*(?:°|度)"#)
+        else { return nil }
+        let ns = half as NSString
+        let angles = degRegex.matches(in: half, range: NSRange(location: 0, length: ns.length))
+            .compactMap { Double(ns.substring(with: $0.range(at: 1))) }
+            .filter { $0 > 0 && $0 < 360 }
+        guard angles.count >= 2 && angles.count <= 5 else { return nil }
+        let sum = angles.reduce(0, +)
+        let angleStr = angles.map { "\(formatMathNumber($0))°" }.joined(separator: "・")
+        if abs(sum - 180) < 0.01 || abs(sum - 90) < 0.01 || abs(sum - 360) < 0.01 {
+            let targetSum = formatMathNumber(sum)
+            return GradingResultItem(
+                problemId: id,
+                detectedQuestion: "\(label)：角度の問題（\(angleStr)）",
+                mark: .circle,
+                studentAnswerRead: angleStr,
+                reason: "\(label)の角度の合計がちょうど \(targetSum)° になっています！◯です！",
+                isHandwritingIssue: false,
+                mistakeTag: nil,
+                redPenTip: "角度の合計 \(targetSum)° バッチリ！"
+            )
+        }
+        if angles.count == 2 && sum < 180 {
+            let rem = formatMathNumber(180 - sum)
+            return GradingResultItem(
+                problemId: id,
+                detectedQuestion: "\(label)：角度の問題（\(angleStr)）",
+                mark: .triangle,
+                studentAnswerRead: angleStr,
+                reason: "\(label)の角度（\(angleStr)）を読み取りました。三角形の内角の和（180°）なら残りは \(rem)° です。",
+                isHandwritingIssue: false,
+                mistakeTag: .knowledge,
+                redPenTip: "180° − (\(angleStr)) = \(rem)°"
+            )
+        }
+        return nil
+    }
+
     private func formatMathNumber(_ value: Double) -> String {
         if abs(value.rounded() - value) < 1e-9 {
             return String(Int(value.rounded()))
@@ -2758,14 +2858,14 @@ final class AppStore: ObservableObject {
         3. 箱・空欄への穴埋め・解答欄（□・［ ］・（　）・ア/イ/ウ・下線部・線結び・記号選択）：問題のすぐ右横・すぐ下・別枠の解答箱に薄い鉛筆で手書きされた数字・分数・角度・語句・記号をすべて読み取り、1つずつ漏れなく採点すること。
         4. 国語（漢字の読み書き・送り仮名・部首・語句・文法・読解・記述）・英語（単語・熟語・文法・空欄補充・並べ替え・英訳/和訳）・理科・社会（用語・選択・記述）。
 
-        【厳守ルール（最重要：自分で解き直して正確な正誤判定を行うこと）】
-        1. 必ず添付されたプリント画像そのものを拡大して隅々まで目視確認し、プリントに写っているすべての問題（1問も飛ばさず全問）を上から順・左から順に必ず results 配列に含めてください。
-        2. 各問題について、**まず問題文・図・式から正しい模範解答（correctAnswer）を自分の計算・知識で正確に求めてから**、生徒の解答（studentAnswerRead）と比較して mark（○/△/×）を決定してください。
-        3. 補助OCRテキストは誤読・桁落ち・分数の崩れを含む場合があるため参考程度にとどめ、必ず画像上の実際の図・分数・筆跡を見て判断してください。
-        4. 「問題文のすぐ右横・すぐ下・解答欄の箱（枠線・□・［ ］・（　））」の中に薄い鉛筆で手書きされた数字・分数・角度・語句・単位を見落とさず、問題と箱の答えを正確にペアにして採点してください。
-        5. 画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
-        6. 汚い文字・クセ字でも文脈から最大限解読し、計算・意味が合っていれば○、惜しければ（約分忘れ・単位忘れ等）△、間違っていれば×にしてください。
-        7. detectedQuestion には画像に実際に書かれていた問題内容を分かりやすく記載してください。
+        【厳守ルール（最重要：左側の問題番号を基準に認識し、名前・番号欄は絶対に除外すること）】
+        1. **問題の認識方法**：問題の左側などに書かれている問題番号（`1`〜`4`、`(1)`〜`(4)`、`①`〜`④`、`1.`〜`4.`、`問1`〜`問4`、大問番号＋小問番号）を手がかりにして、プリントに写っているすべての問題を番号順に1問も飛ばさず results 配列に含めてください。
+        2. **除外すべき欄（絶対に含めない）**：プリント上部や隅にある **「名前」「なまえ」「氏名」「年・組・何番」「出席番号」「日付」「点数欄」「プリントのタイトル」** は問題ではないため、絶対に results に含めないでください。
+        3. **角度・分数・箱の認識**：各問題番号の右側・下側にある図形（三角形・直線・平行線・時計・分度器の角度）や縦書きの分数（分子・横線・分母）、および解答欄の箱（□・［ ］・（　））に書かれた手書きの答えを、必ず画像そのものを目視して読み取ってください。
+        4. **自己検算の必須化**：各問題について、**まず正しい模範解答（correctAnswer）を自分で計算・導出してから**、生徒の解答（studentAnswerRead）と比較して mark（○/△/×）を決定してください。
+        5. **補助OCRの扱い**：補助OCRテキストは角度図形・縦書き分数・箱の中の薄い鉛筆文字を見落とす場合があるため参考程度にとどめ、必ず画像上の実際の図・分数・筆跡を見て判断してください。
+        6. **他問題へのすり替え禁止**：画像に書かれていない問題を勝手に作ったり、別のプリントの問題へすり替えたりすることは絶対禁止です。
+        7. **detectedQuestion の書き方**：問題番号を含めて「1) 65°と70°の三角形の角ア」「2) 2/3 + 1/4」のように分かりやすく記載してください。
         \(ocrHintSection)
         JSON形式: {"marginComment":"先生からの一言","results":[{"problemId":"img-0","detectedQuestion":"画像に書かれていた実際の問題文・図形・分数の内容","correctAnswer":"自分で検算した正しい模範解答","studentAnswerRead":"画像から読み取った生徒の解答","mark":"○|△|×","reason":"正誤の理由と正しい解き方","mistakeTag":"計算ミス|単位・ケアレスミス|読み落とし|知識・理解不足","redPenTip":"短い赤ペン指摘"}]}
         """
