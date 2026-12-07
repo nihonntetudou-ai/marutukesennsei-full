@@ -39,6 +39,15 @@ enum KeychainHelper {
     }
 
     static func loadApiKey(account: String) -> String {
+        let candidates = [account, "shared_default", "guest"]
+        for acc in candidates {
+            let v = loadSingleAccountApiKey(account: acc)
+            if !v.isEmpty { return v }
+        }
+        return ""
+    }
+
+    private static func loadSingleAccountApiKey(account: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -370,12 +379,37 @@ final class AppStore: ObservableObject {
         save()
     }
 
+    @Published private(set) var apiKeyRevision: Int = 0
+
     var isUsingGeminiApi: Bool {
-        hasGeminiApiKey && settings.externalAiConsentGranted
+        _ = apiKeyRevision
+        return hasGeminiApiKey && settings.externalAiConsentGranted
     }
 
     var hasGeminiApiKey: Bool {
-        !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+        _ = apiKeyRevision
+        return !KeychainHelper.loadApiKey(account: currentUser.id).isEmpty
+    }
+
+    func testGeminiApiKey(_ keyToTest: String?) async -> (ok: Bool, message: String) {
+        let candidate = (keyToTest ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeKey = candidate.isEmpty ? KeychainHelper.loadApiKey(account: currentUser.id) : candidate
+        guard !activeKey.isEmpty else {
+            return (false, "APIキーが入力・保存されていません")
+        }
+        do {
+            _ = try await sendGeminiGenerateContent(
+                parts: [["text": "OKとだけJSON配列 [\"OK\"] で返してください"]],
+                apiKey: activeKey,
+                temperature: 0.0,
+                maxOutputTokens: 32,
+                preferThinkingBudget: nil,
+                timeout: 15
+            )
+            return (true, "Gemini APIキーは正常に動作しています！")
+        } catch {
+            return (false, "接続エラー: \(error.localizedDescription)")
+        }
     }
 
     var maxAllowedDailyProblems: Int {
@@ -638,10 +672,14 @@ final class AppStore: ObservableObject {
         currentUser.displayName = adjusted.studentName
         if clearKey {
             KeychainHelper.saveApiKey("", account: currentUser.id)
-        } else if let k = newApiKey, !k.isEmpty {
+            KeychainHelper.saveApiKey("", account: "shared_default")
+            apiKeyRevision += 1
+        } else if let k = newApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
             KeychainHelper.saveApiKey(k, account: currentUser.id)
+            KeychainHelper.saveApiKey(k, account: "shared_default")
             adjusted.externalAiConsentGranted = true
             settings = adjusted
+            apiKeyRevision += 1
         }
         save()
         scheduleReminderIfNeeded()

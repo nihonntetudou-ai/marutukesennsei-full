@@ -258,7 +258,11 @@ struct SettingsAndPlanTabView: View {
                             let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)
                             draft.reminderHour = comps.hour ?? 17
                             draft.reminderMinute = comps.minute ?? 0
-                            store.updateSettings(draft, newApiKey: apiKeyInput.isEmpty ? nil : apiKeyInput, clearKey: false)
+                            let trimmedKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmedKey.isEmpty {
+                                draft.externalAiConsentGranted = true
+                            }
+                            store.updateSettings(draft, newApiKey: trimmedKey.isEmpty ? nil : trimmedKey, clearKey: false)
                             apiKeyInput = ""
                         } label: {
                             Label("設定を保存する", systemImage: "checkmark.circle.fill")
@@ -632,6 +636,7 @@ struct SettingsAndPlanTabView: View {
                             store.showToast("APIキーを入力してください")
                             return
                         }
+                        draft.externalAiConsentGranted = true
                         store.updateSettings(draft, newApiKey: trimmed, clearKey: false)
                         apiKeyInput = ""
                     }
@@ -640,6 +645,18 @@ struct SettingsAndPlanTabView: View {
                     .padding(.vertical, 8)
                     .background(Color.redPen, in: RoundedRectangle(cornerRadius: 8))
                     .foregroundStyle(.white)
+
+                    Button("テスト") {
+                        Task {
+                            let res = await store.testGeminiApiKey(apiKeyInput)
+                            store.showToast(res.message)
+                        }
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(.blue)
                 }
 
                 if store.hasGeminiApiKey {

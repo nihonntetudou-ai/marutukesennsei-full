@@ -2411,7 +2411,14 @@ private struct RealTextbookReaderView: View {
     let onStartDrill: () -> Void
 
     @State private var pageIndex: Int = 0
-    private let totalPages = 4
+
+    private var unitsForBook: [ElementaryCurriculumUnit] {
+        CurriculumMasterCatalog.units(for: grade, subject: book.subject)
+    }
+
+    private var totalPages: Int {
+        unitsForBook.count + 3
+    }
 
     private var paperColor: Color { Color(red: 0.992, green: 0.980, blue: 0.945) }
     private var inkAccent: Color {
@@ -2425,40 +2432,50 @@ private struct RealTextbookReaderView: View {
     }
 
     var body: some View {
+        let units = unitsForBook
         VStack(spacing: 12) {
             TabView(selection: $pageIndex) {
-                textbookPageFrame(pageNumber: 1, headerTitle: isLower ? "もくじ・このがくねんでならうこと" : "目次・この学年で習う全単元") {
+                textbookPageFrame(pageNumber: 1, headerTitle: isLower ? "もくじ・このがくねんでならうこと" : "目次・この学年で習う全単元（タップで移動）") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("\(grade.rawValue) \(book.subject.rawValue)（\(publisher) 準拠）")
+                        Text("\(grade.rawValue) \(book.subject.rawValue)（\(publisher) 準拠・全\(totalPages)ページ）")
                             .font(.subheadline.weight(.black))
                             .foregroundStyle(inkAccent)
-                        Text(isLower ? "1ねんかんで ならう たいせつな ことを ぜんぶ まとめているよ！" : "この学年で学習する全単元のカリキュラム一覧です。")
+                        Text(isLower ? "1ねんかんで ならう たいせつな ことを ぜんぶ まとめているよ！" : "この学年で学習する全単元の目次です。項目をタップするとそのページへ移動します。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
-                        let units = CurriculumMasterCatalog.units(for: grade, subject: book.subject)
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(units.enumerated()), id: \.element.id) { idx, item in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Text("\(idx + 1)")
-                                            .font(.caption2.weight(.black))
-                                            .frame(width: 20, height: 20)
-                                            .background(inkAccent.opacity(0.14), in: Circle())
-                                            .foregroundStyle(inkAccent)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.unitName)
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.primary)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                            if !item.keywords.isEmpty {
-                                                Text(item.keywords.joined(separator: "・"))
-                                                    .font(.system(size: 10))
-                                                    .foregroundStyle(.secondary)
+                                    Button {
+                                        withAnimation { pageIndex = idx + 1 }
+                                    } label: {
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Text("\(idx + 1)")
+                                                .font(.caption2.weight(.black))
+                                                .frame(width: 20, height: 20)
+                                                .background(inkAccent.opacity(0.14), in: Circle())
+                                                .foregroundStyle(inkAccent)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.unitName)
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(.primary)
+                                                    .multilineTextAlignment(.leading)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                                if !item.keywords.isEmpty {
+                                                    Text(item.keywords.joined(separator: "・"))
+                                                        .font(.system(size: 10))
+                                                        .foregroundStyle(.secondary)
+                                                }
                                             }
+                                            Spacer()
+                                            Text("p.\(idx + 2)")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(inkAccent)
                                         }
+                                        .padding(.vertical, 2)
                                     }
-                                    .padding(.vertical, 2)
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -2466,49 +2483,62 @@ private struct RealTextbookReaderView: View {
                 }
                 .tag(0)
 
-                textbookPageFrame(pageNumber: 2, headerTitle: isLower ? "第\(book.order)しょう：\(book.hiraganaTitle)" : "第\(book.order)章：\(book.title)") {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 6) {
-                                Text(isLower ? "たいせつな まとめ" : "重要ポイントまとめ")
-                                    .font(.caption.weight(.black))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(inkAccent, in: Capsule())
-                                    .foregroundStyle(.white)
-                                Text(isLower ? book.hiraganaSubtitle : book.subtitle)
-                                    .font(.caption.bold())
-                                    .foregroundStyle(inkAccent)
-                            }
-
-                            ForEach(Array(book.textbookPoints.enumerated()), id: \.offset) { idx, pt in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(isLower ? "ポイント \(idx + 1)" : "要領 \(idx + 1)")
-                                        .font(.caption2.weight(.black))
+                ForEach(Array(units.enumerated()), id: \.element.id) { idx, unit in
+                    textbookPageFrame(pageNumber: idx + 2, headerTitle: isLower ? "第\(idx + 1)しょう：\(unit.unitName)" : "第\(idx + 1)章：\(unit.unitName)") {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 6) {
+                                    Text(isLower ? "たいせつな まとめ" : "重要ポイントまとめ")
+                                        .font(.caption.weight(.black))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(inkAccent, in: Capsule())
+                                        .foregroundStyle(.white)
+                                    Text("\(grade.rawValue) \(book.subject.rawValue)")
+                                        .font(.caption.bold())
                                         .foregroundStyle(inkAccent)
-                                    Text(pt)
-                                        .font(.caption)
-                                        .foregroundStyle(.primary)
-                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(inkAccent.opacity(0.28), lineWidth: 1))
-                            }
 
-                            if let diagram = CurriculumMasterCatalog.units(for: grade, subject: book.subject).compactMap(\.diagramKind).first {
-                                TextbookDiagramView(kind: diagram, accent: inkAccent)
+                                if !unit.keywords.isEmpty {
+                                    Text("キーワード：\(unit.keywords.joined(separator: " ／ "))")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !unit.representativeTexts.isEmpty {
+                                    Text("代表教材：\(unit.representativeTexts.joined(separator: "・"))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                ForEach(Array(unit.summaryPoints.enumerated()), id: \.offset) { pIdx, pt in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(isLower ? "ポイント \(pIdx + 1)" : "要領 \(pIdx + 1)")
+                                            .font(.caption2.weight(.black))
+                                            .foregroundStyle(inkAccent)
+                                        Text(pt)
+                                            .font(.caption)
+                                            .foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(inkAccent.opacity(0.28), lineWidth: 1))
+                                }
+
+                                if let diagram = unit.diagramKind {
+                                    TextbookDiagramView(kind: diagram, accent: inkAccent)
+                                }
                             }
                         }
                     }
+                    .tag(idx + 1)
                 }
-                .tag(1)
 
-                textbookPageFrame(pageNumber: 3, headerTitle: isLower ? "れいだいと かんがえかた" : "例題と考え方") {
+                textbookPageFrame(pageNumber: units.count + 2, headerTitle: isLower ? "れいだいと かんがえかた" : "例題と考え方") {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            ForEach(Array(book.questions.prefix(2).enumerated()), id: \.element.id) { idx, q in
+                            ForEach(Array(book.questions.enumerated()), id: \.element.id) { idx, q in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(isLower ? "れいだい \(idx + 1)" : "例題 \(idx + 1)")
                                         .font(.caption.weight(.black))
@@ -2541,11 +2571,11 @@ private struct RealTextbookReaderView: View {
                         }
                     }
                 }
-                .tag(2)
+                .tag(units.count + 1)
 
-                textbookPageFrame(pageNumber: 4, headerTitle: isLower ? "かくにんしよう！" : "単元の確認と練習へ") {
+                textbookPageFrame(pageNumber: units.count + 3, headerTitle: isLower ? "かくにんしよう！" : "単元の確認と練習へ") {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(isLower ? "この ページまで よめたら ばっちり！" : "教科書のまとめを確認できました！")
+                        Text(isLower ? "この ページまで よめたら ばっちり！" : "全\(totalPages)ページの教科書を確認できました！")
                             .font(.headline.bold())
                             .foregroundStyle(inkAccent)
                         Text(isLower ? "つぎは れんしゅうドリルで ちからを ためしてみよう。AIは つかわないから なんかいでも できるよ！" : "次は練習ドリルで実際に問題を解いて定着させましょう。AI消費0%で何度でも練習できます。")
@@ -2565,10 +2595,10 @@ private struct RealTextbookReaderView: View {
                         }
                     }
                 }
-                .tag(3)
+                .tag(units.count + 2)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 430)
+            .frame(height: 460)
 
             HStack {
                 Button {
