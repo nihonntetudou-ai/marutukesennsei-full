@@ -10,11 +10,18 @@ import Vision
 // MARK: - iOS Keychain によるAPIキー暗号保護
 enum KeychainHelper {
     private static let service = "jp.marutsuke.sensei.apikey"
+    private static var memoryCache: [String: String] = [:]
+    private static var cachedMasterKey: SymmetricKey?
     private static func encryptedFallbackKey(account: String) -> String { "marutsuke_apikey_aes_\(account)" }
     private static func legacyPlainFallbackKey(account: String) -> String { "marutsuke_apikey_fallback_\(account)" }
 
     static func saveApiKey(_ key: String, account: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            memoryCache.removeValue(forKey: account)
+        } else {
+            memoryCache[account] = trimmed
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -48,6 +55,9 @@ enum KeychainHelper {
     }
 
     private static func loadSingleAccountApiKey(account: String) -> String {
+        if let cached = memoryCache[account], !cached.isEmpty {
+            return cached
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -73,6 +83,7 @@ enum KeychainHelper {
     }
 
     static func loadOrCreateMasterKey() -> SymmetricKey {
+        if let cached = cachedMasterKey { return cached }
         let keyAccount = "marutsuke_master_aes_key"
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -85,7 +96,19 @@ enum KeychainHelper {
         if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
            let data = item as? Data, data.count == 32
         {
-            return SymmetricKey(data: data)
+            let k = SymmetricKey(data: data)
+            cachedMasterKey = k
+            return k
+        }
+        let keyFileURL: URL? = {
+            guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent(".marutsuke_mk.bin")
+        }()
+        if let url = keyFileURL, let diskData = try? Data(contentsOf: url), diskData.count == 32 {
+            let k = SymmetricKey(data: diskData)
+            cachedMasterKey = k
+            return k
         }
         let fresh = SymmetricKey(size: .bits256)
         let raw = fresh.withUnsafeBytes { Data($0) }
@@ -101,7 +124,11 @@ enum KeychainHelper {
             kSecAttrService as String: service,
             kSecAttrAccount as String: keyAccount,
         ] as CFDictionary)
-        SecItemAdd(addQuery as CFDictionary, nil)
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus != errSecSuccess, let url = keyFileURL {
+            try? raw.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        cachedMasterKey = fresh
         return fresh
     }
 }
