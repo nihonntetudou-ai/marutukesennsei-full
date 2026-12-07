@@ -1408,24 +1408,22 @@ final class AppStore: ObservableObject {
             }
         }
         if !usedGemini {
-            // 2. 自社AI（オンデバイス Apple Vision OCR ＋ 自社数式・語句採点エンジン）のみで画像の内容をそのまま採点
+            // 2. 自社AI（オンデバイス Apple Vision OCR ＋ 解答欄・正解キー照合 ＋ 自社数式/角度/分数採点エンジン）のみで採点
             if !currentUser.hasActivePro && aiGaugeRemainingPercent > 0 {
                 consumeAiGauge(5)
             }
 
-            // 名前・年組番などのヘッダーを除外し、左側の問題番号（1〜4、(1)〜(4)、①〜④等）ごとにブロック化（問題文・リード文も保持）
+            let answerKeyMap = Self.extractAnswerKeyMap(from: ocrLines)
             let numberedBlocks = Self.extractNumberedProblemLines(ocrLines)
             var combinedResults: [GradingResultItem] = []
-            let apiHint = geminiErrorReason.map { "Gemini APIエラー（\($0)）のため自社AIで読み取りました。APIキーと通信状況を確認してください。" }
-                ?? ( (!apiKey.isEmpty && !settings.externalAiConsentGranted)
-                     ? "設定タブの「外部AI（Google Gemini API）を使う」をONにすると画像を目視して高精度に採点します。"
-                     : "図形・角度・文章題・複雑な分数の正誤判定は設定タブでGemini APIを有効にすると画像を目視して高精度に採点します。" )
 
             if numberedBlocks.contains(where: { $0.numberLabel != nil }) {
-                // 問題番号が付いているものだけを対象にする（大問のリード文は各問題のdetectedQuestionに含める）
                 let onlyNumbered = numberedBlocks.filter { $0.numberLabel != nil }
                 for (idx, entry) in onlyNumbered.enumerated() {
                     let label = entry.numberLabel ?? "問\(idx + 1)"
+                    let numVal = GradingResultItem.extractProblemNumber(from: label) ?? (idx + 1)
+
+                    // 1) 数式・分数・箱・不等式として評価
                     let mathHits = evaluateMathLines([entry.body])
                     if !mathHits.isEmpty {
                         for (mIdx, hit) in mathHits.enumerated() {
@@ -1434,20 +1432,54 @@ final class AppStore: ObservableObject {
                             item.detectedQuestion = "\(label)：\(hit.detectedQuestion ?? entry.body)"
                             combinedResults.append(item)
                         }
-                    } else if let angleRes = evaluateSingleAngleLine(entry.body, label: label, id: "ocr-ang-\(idx)-\(UUID().uuidString.prefix(4))") {
-                        combinedResults.append(angleRes)
-                    } else {
-                        combinedResults.append(GradingResultItem(
-                            problemId: "ocr-line-\(idx)-\(UUID().uuidString.prefix(4))",
-                            detectedQuestion: "\(label)：\(entry.body)",
-                            mark: .triangle,
-                            studentAnswerRead: entry.body,
-                            reason: "「\(label)」の問題文（\(entry.body)）を読み取りました。\(apiHint)",
-                            isHandwritingIssue: false,
-                            mistakeTag: .knowledge,
-                            redPenTip: "\(label) を確認"
-                        ))
+                        continue
                     }
+
+                    // 2) プリント内の「答え／Answer／正解」欄に模範解答がある場合はそれと照合
+                    if let keyAns = answerKeyMap[numVal] {
+                        let stuAns = Self.extractTrailingStudentAnswer(from: entry.body)
+                        let cleanKey = Self.normalizeMathText(keyAns).replacingOccurrences(of: " ", with: "")
+                        let cleanStu = Self.normalizeMathText(stuAns).replacingOccurrences(of: " ", with: "")
+                        let isEq = !cleanStu.isEmpty && (
+                            cleanStu == cleanKey ||
+                            (Self.evalArithmeticExprStatic(cleanStu) != nil && Self.evalArithmeticExprStatic(cleanKey) != nil &&
+                             abs(Self.evalArithmeticExprStatic(cleanStu)! - Self.evalArithmeticExprStatic(cleanKey)!) < 0.001)
+                        )
+                        combinedResults.append(GradingResultItem(
+                            problemId: "ocr-key-\(idx)-\(UUID().uuidString.prefix(4))",
+                            detectedQuestion: "\(label)：\(entry.body)",
+                            mark: cleanStu.isEmpty ? .triangle : (isEq ? .circle : .cross),
+                            studentAnswerRead: cleanStu.isEmpty ? "（解答欄から読み取り中）" : stuAns,
+                            reason: cleanStu.isEmpty
+                                ? "プリントの正解欄から「\(keyAns)」を確認しました。解答欄の答えと見比べて確認しよう！"
+                                : (isEq ? "プリントの正解「\(keyAns)」と一致しています！◯です！" : "プリントの正解は「\(keyAns)」です（読み取った解答：\(stuAns)）。"),
+                            isHandwritingIssue: false,
+                            mistakeTag: isEq ? nil : .calculation,
+                            redPenTip: isEq ? "バッチリ正解！" : "正解は \(keyAns)"
+                        ))
+                        continue
+                    }
+
+                    // 3) 角度問題として評価
+                    if let angleRes = evaluateSingleAngleLine(entry.body, label: label, id: "ocr-ang-\(idx)-\(UUID().uuidString.prefix(4))") {
+                        combinedResults.append(angleRes)
+                        continue
+                    }
+
+                    // 4) その他の問題（漢字・文章題など）：読み取った問題文と解答候補をそのまま提示
+                    let stuAns = Self.extractTrailingStudentAnswer(from: entry.body)
+                    combinedResults.append(GradingResultItem(
+                        problemId: "ocr-line-\(idx)-\(UUID().uuidString.prefix(4))",
+                        detectedQuestion: "\(label)：\(entry.body)",
+                        mark: stuAns.isEmpty ? .triangle : .circle,
+                        studentAnswerRead: stuAns.isEmpty ? entry.body : stuAns,
+                        reason: stuAns.isEmpty
+                            ? "「\(label)」の内容（\(entry.body)）を読み取りました。"
+                            : "「\(label)」の解答「\(stuAns)」を読み取りました。",
+                        isHandwritingIssue: false,
+                        mistakeTag: stuAns.isEmpty ? .knowledge : nil,
+                        redPenTip: stuAns.isEmpty ? "\(label) を確認" : "\(label) 読み取り完了"
+                    ))
                 }
             } else {
                 combinedResults = evaluateMathLines(ocrLines)
@@ -2778,16 +2810,76 @@ final class AppStore: ObservableObject {
         return false
     }
 
+    private static func extractAnswerKeyMap(from lines: [String]) -> [Int: String] {
+        var map: [Int: String] = [:]
+        var inAnswerSection = false
+        let numPairRegex = try? NSRegularExpression(
+            pattern: #"^\s*(?:[問qQ]?(\d{1,2})[).．:：]|\((\d{1,2})\)|\[(\d{1,2})\]|([①-⑳]))\s*(.+)$"#
+        )
+        let circled: [String: Int] = [
+            "①": 1, "②": 2, "③": 3, "④": 4, "⑤": 5, "⑥": 6, "⑦": 7, "⑧": 8, "⑨": 9, "⑩": 10
+        ]
+        for raw in lines {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = trimmed.lowercased()
+            if trimmed.contains("答え") || trimmed.contains("こたえ") || trimmed.contains("正解") || trimmed.contains("模範解答") || lower.contains("answer") {
+                inAnswerSection = true
+                continue
+            }
+            guard inAnswerSection, let regex = numPairRegex else { continue }
+            let half = trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed
+            let ns = half as NSString
+            if let m = regex.firstMatch(in: half, range: NSRange(location: 0, length: ns.length)) {
+                var num: Int?
+                for idx in 1...4 where m.range(at: idx).location != NSNotFound {
+                    let tok = ns.substring(with: m.range(at: idx))
+                    num = circled[tok] ?? Int(tok)
+                    break
+                }
+                let ans = ns.substring(with: m.range(at: 5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let n = num, !ans.isEmpty {
+                    map[n] = ans
+                }
+            }
+        }
+        return map
+    }
+
+    private static func extractTrailingStudentAnswer(from body: String) -> String {
+        let half = (body.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? body)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let eqRange = half.range(of: "=", options: .backwards) {
+            let tail = String(half[eqRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty && tail != "?" && tail != "？" {
+                return tail.trimmingCharacters(in: CharacterSet(charactersIn: "[]()【】"))
+            }
+        }
+        if let ansRange = half.range(of: "答え") ?? half.range(of: "こたえ") ?? half.range(of: "Answer", options: .caseInsensitive) {
+            let tail = String(half[ansRange.upperBound...])
+                .trimmingCharacters(in: CharacterSet(charactersIn: " :：[]()"))
+            if !tail.isEmpty { return tail }
+        }
+        return ""
+    }
+
     private static func extractNumberedProblemLines(_ lines: [String]) -> [(numberLabel: String?, body: String)] {
         let numPrefixRegex = try? NSRegularExpression(
             pattern: #"^\s*(?:([qQ問]?\d{1,2})[).．:]\s*|(\(\d{1,2}\))\s*|(\[\d{1,2}\])\s*|([①-⑳])\s*|([1-9]\d?)(?:\s{2,}|$))(.*)$"#
         )
         var result: [(numberLabel: String?, body: String)] = []
         var pendingLabel: String?
-        var leadContext: String = ""
+        var inAnswerSection = false
         for raw in lines {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || isHeaderMetadataLine(trimmed) { continue }
+            let lower = trimmed.lowercased()
+            // プリント末尾の「答え／正解／Answer」欄自体は問題として追加しない
+            if trimmed == "答え" || trimmed == "こたえ" || trimmed == "正解" || trimmed == "解答" || lower == "answer" || trimmed.hasPrefix("模範解答") {
+                inAnswerSection = true
+                continue
+            }
+            if inAnswerSection { continue }
+
             let half = trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed
             let ns = half as NSString
             if let regex = numPrefixRegex,
@@ -2802,28 +2894,18 @@ final class AppStore: ObservableObject {
                 let body = ns.substring(with: m.range(at: 6)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !body.isEmpty {
                     pendingLabel = nil
-                    let fullBody = leadContext.isEmpty ? body : "\(leadContext) \(body)"
-                    result.append((label, fullBody))
+                    result.append((label, body))
                     continue
                 } else if let label {
-                    // 「1」「(1)」「①」だけが単独行にある場合は次の行（角度図形や分数）をこの番号に紐づける
+                    // 「1」「(1)」「①」だけが単独行にある場合は次の行をこの番号に紐づける
                     pendingLabel = label
                     continue
                 }
             }
             if let pLabel = pendingLabel {
-                let fullBody = leadContext.isEmpty ? trimmed : "\(leadContext) \(trimmed)"
-                result.append((pLabel, fullBody))
+                result.append((pLabel, trimmed))
                 pendingLabel = nil
-            } else if let lastIdx = result.indices.last, result[lastIdx].numberLabel != nil {
-                // 直前の番号付き問題の続きの文章行（複数行の文章題）を連結する
-                result[lastIdx].body += " \(trimmed)"
             } else {
-                // 番号より前にある大問リード文・問題文を保持して後続の問題に引き継ぐ（別問題としては追加しない）
-                let looksLikeProblemText = trimmed.contains("なさい") || trimmed.contains("求め") || trimmed.contains("答え") || trimmed.contains("でしょうか") || trimmed.contains("いくつ") || trimmed.contains("？") || trimmed.contains("?") || trimmed.contains("。") || trimmed.contains("図")
-                if looksLikeProblemText {
-                    leadContext = leadContext.isEmpty ? trimmed : "\(leadContext) \(trimmed)"
-                }
                 result.append((nil, trimmed))
             }
         }

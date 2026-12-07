@@ -1920,10 +1920,75 @@ struct BookshelfTabView: View {
     @State private var results: [String: Bool]? = nil
 
     private var booksForGrade: [NativeDrillBook] {
-        NATIVE_DRILL_BOOKS
+        let base = NATIVE_DRILL_BOOKS
             .filter { $0.grades.contains(store.settings.grade) }
             .filter { subjectFilter == nil || $0.subject == subjectFilter }
-            .sorted { $0.order < $1.order }
+
+        let targetSubjs: [Subject] = subjectFilter.map { [$0] } ?? Subject.allCases
+        var generated: [NativeDrillBook] = []
+        for s in targetSubjs {
+            let units = CurriculumMasterCatalog.units(for: store.settings.grade, subject: s)
+            for (uIdx, u) in units.enumerated() {
+                if base.contains(where: { $0.subject == s && $0.title.contains(u.unitName.prefix(4)) }) {
+                    continue
+                }
+                let probs = AppStore.generateProblems(grade: store.settings.grade, difficulty: store.settings.difficulty, subjects: [s], count: 3)
+                let drillQs = probs.enumerated().map { pIdx, p in
+                    NativeDrillQuestion(
+                        id: "\(u.id)-q\(pIdx)",
+                        question: p.question,
+                        answer: p.answer,
+                        accepted: [p.answer],
+                        hint: u.summaryPoints.first ?? p.hint,
+                        explanation: p.explanation
+                    )
+                }
+                let kwText = u.keywords.prefix(3).joined(separator: "・")
+                generated.append(NativeDrillBook(
+                    id: "textbook-\(u.id)",
+                    subject: s,
+                    grades: [store.settings.grade],
+                    order: uIdx + 1,
+                    title: u.unitName,
+                    hiraganaTitle: u.unitName,
+                    subtitle: kwText.isEmpty ? "\(store.settings.grade.rawValue) \(s.rawValue)" : kwText,
+                    hiraganaSubtitle: kwText.isEmpty ? "\(store.settings.grade.rawValue) \(s.rawValue)" : kwText,
+                    questions: drillQs
+                ))
+            }
+        }
+        var result = (base + generated).sorted {
+            if $0.subject.rawValue != $1.subject.rawValue {
+                return $0.subject.rawValue < $1.subject.rawValue
+            }
+            return $0.order < $1.order
+        }
+        let unresolvedWrong = store.wrongBank.filter { !$0.resolved && (subjectFilter == nil || $0.problem.subject == subjectFilter) }
+        if !unresolvedWrong.isEmpty {
+            let wrongQs = unresolvedWrong.prefix(6).enumerated().map { i, w in
+                NativeDrillQuestion(
+                    id: "wrong-\(w.id)-\(i)",
+                    question: "【\(w.problem.unit)】\(w.problem.question)",
+                    answer: w.problem.answer,
+                    accepted: [w.problem.answer],
+                    hint: w.redPenTip,
+                    explanation: w.reason
+                )
+            }
+            let wrongBook = NativeDrillBook(
+                id: "textbook-wrong-review",
+                subject: unresolvedWrong.first?.problem.subject ?? .math,
+                grades: [store.settings.grade],
+                order: 0,
+                title: "まちがえた問題 復習教科書（\(unresolvedWrong.count)問）",
+                hiraganaTitle: "まちがえた もんだい ふくしゅう（\(unresolvedWrong.count)もん）",
+                subtitle: "丸つけ・テストで間違えたポイントを教科書で復習",
+                hiraganaSubtitle: "まちがえた ところを ふくしゅうしよう",
+                questions: wrongQs
+            )
+            result.insert(wrongBook, at: 0)
+        }
+        return result
     }
 
     private func themeColors(for subject: Subject, soft: Bool) -> [Color] {
@@ -2045,6 +2110,46 @@ struct BookshelfTabView: View {
                         }
                         .padding(14)
                         .officialGlassCard(cornerRadius: 18)
+
+                        let unresolvedWrong = store.wrongBank.filter { !$0.resolved }
+                        if !unresolvedWrong.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("まちがえたところも教科書で復習（\(unresolvedWrong.count)件）", systemImage: "exclamationmark.bubble.fill")
+                                    .font(.caption.weight(.black))
+                                    .foregroundStyle(Color.redPen)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(unresolvedWrong.prefix(5)) { w in
+                                            Button {
+                                                userAnswers = [:]
+                                                openHints = []
+                                                results = nil
+                                                bookMode = 0
+                                                activeBook = booksForGrade.first(where: { $0.id == "textbook-wrong-review" })
+                                                    ?? booksForGrade.first(where: { $0.subject == w.problem.subject })
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text("\(w.problem.subject.rawValue)：\(w.problem.unit)")
+                                                        .font(.caption2.bold())
+                                                        .foregroundStyle(Color.redPen)
+                                                    Text(w.redPenTip)
+                                                        .font(.system(size: 10))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 6)
+                                                .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.redPen.opacity(0.35), lineWidth: 1))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .officialGlassCard(cornerRadius: 16)
+                        }
 
                         // 学習指導要領 単元選択UI ＋ 図解プレビュー
                         let activeSubj = subjectFilter ?? .math
