@@ -485,12 +485,97 @@ final class AppStore: ObservableObject {
         return true
     }
 
+    struct BugReportRecord: Codable, Identifiable {
+        var id: String
+        var createdAt: Date
+        var screen: String
+        var errorText: String
+        var userNote: String
+        var sentToServer: Bool
+    }
+
+    @Published var lastErrorLog: String = ""
+    @Published var bugReports: [BugReportRecord] = {
+        guard let data = UserDefaults.standard.data(forKey: "marutsuke_bug_reports_v1"),
+              let list = try? JSONDecoder().decode([BugReportRecord].self, from: data) else { return [] }
+        return list
+    }()
+
     func showToast(_ msg: String) {
         toastMessage = msg
+        if msg.contains("エラー") || msg.contains("失敗") || msg.contains("接続") {
+            let df = DateFormatter()
+            df.dateFormat = "yyyy/MM/dd HH:mm"
+            lastErrorLog = "[\(df.string(from: Date()))] \(msg)"
+        }
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             if toastMessage == msg { toastMessage = nil }
         }
+    }
+
+    func submitBugReport(
+        screen: String,
+        errorDetail: String,
+        note: String,
+        serverBaseURL: String
+    ) async -> (sentToServer: Bool, reportText: String) {
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
+        let osVer = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) (\(UIDevice.current.model))"
+        let trimmedErr = errorDetail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let reportText = """
+        【丸つけ先生 エラー報告】
+        画面：\(screen)
+        バージョン：v\(appVer) / \(osVer)
+        エラー内容：\(trimmedErr.isEmpty ? "（未記入）" : trimmedErr)
+        状況メモ：\(trimmedNote.isEmpty ? "（なし）" : trimmedNote)
+        """
+        UIPasteboard.general.string = reportText
+
+        var sent = false
+        let base = serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !base.isEmpty,
+           let url = URL(string: base.hasSuffix("/") ? "\(base)api/bug-reports" : "\(base)/api/bug-reports")
+        {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 10
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let payload: [String: Any] = [
+                "platform": "iOS",
+                "appVersion": appVer,
+                "osVersion": osVer,
+                "screen": screen,
+                "errorText": trimmedErr,
+                "userNote": trimmedNote
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: payload) {
+                req.httpBody = body
+                if let (_, resp) = try? await URLSession.shared.data(for: req),
+                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
+                {
+                    sent = true
+                }
+            }
+        }
+
+        let record = BugReportRecord(
+            id: UUID().uuidString,
+            createdAt: Date(),
+            screen: screen,
+            errorText: trimmedErr,
+            userNote: trimmedNote,
+            sentToServer: sent
+        )
+        bugReports.insert(record, at: 0)
+        if bugReports.count > 50 { bugReports = Array(bugReports.prefix(50)) }
+        if let encoded = try? JSONEncoder().encode(bugReports) {
+            UserDefaults.standard.set(encoded, forKey: "marutsuke_bug_reports_v1")
+        }
+        showToast(sent ? "エラー報告をサーバーへ送信しました（コピー済み）" : "エラー報告を保存＆クリップボードにコピーしました！")
+        return (sent, reportText)
     }
 
     func save() {

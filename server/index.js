@@ -1663,6 +1663,52 @@ app.post('/api/understanding-test/grade', async (req, res) => {
   });
 });
 
+// ================= 不具合・エラー報告 API（日次メンテナンス用） =================
+const BUG_REPORTS_FILE = path.join(__dirname, 'bug_reports.json');
+
+function loadBugReports() {
+  try {
+    if (!fs.existsSync(BUG_REPORTS_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(BUG_REPORTS_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+app.post('/api/bug-reports', (req, res) => {
+  const b = req.body || {};
+  const screen = String(b.screen || '不明').slice(0, 80);
+  const errorText = String(b.errorText || '').slice(0, 1200);
+  const userNote = String(b.userNote || '').slice(0, 1200);
+  const platform = String(b.platform || 'iOS').slice(0, 40);
+  const appVersion = String(b.appVersion || '2.0').slice(0, 40);
+  const osVersion = String(b.osVersion || '').slice(0, 60);
+  if (!errorText.trim() && !userNote.trim()) {
+    return res.status(400).json({ error: 'エラー内容またはメモを入力してください' });
+  }
+  const entry = {
+    id: `bug-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    createdAt: new Date().toISOString(),
+    status: 'open',
+    platform,
+    appVersion,
+    osVersion,
+    screen,
+    errorText,
+    userNote,
+  };
+  const list = loadBugReports();
+  list.unshift(entry);
+  fs.writeFileSync(BUG_REPORTS_FILE, JSON.stringify(list.slice(0, 500), null, 2), 'utf8');
+  res.json({ ok: true, id: entry.id, message: 'エラー報告を受け付けました。日次アップデートで確認・修正します！' });
+});
+
+app.get('/api/bug-reports', (_req, res) => {
+  const list = loadBugReports();
+  res.json({ count: list.length, reports: list.slice(0, 100) });
+});
+
 app.get('/privacy', (_req, res) => {
   res.sendFile(path.join(ROOT_DIR, 'public', 'privacy.html'));
 });

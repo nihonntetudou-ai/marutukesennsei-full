@@ -232,6 +232,7 @@ struct SettingsAndPlanTabView: View {
     @State private var reminderDate: Date = Date()
     @State private var apiKeyInput: String = ""
     @State private var apiTestStatus: (ok: Bool, text: String)? = nil
+    @State private var showBugReportSheet: Bool = false
     @State private var showAuthSheet: Bool = false
     @State private var showPlanSheet: Bool = false
     @State private var familyCodeInput: String = ""
@@ -290,6 +291,10 @@ struct SettingsAndPlanTabView: View {
             }
             .sheet(item: $legalDoc) { doc in
                 LegalDocumentSheet(docType: doc)
+            }
+            .sheet(isPresented: $showBugReportSheet) {
+                BugReportSheet()
+                    .environmentObject(store)
             }
             .alert("アカウントを削除しますか？", isPresented: $showDeleteAccountAlert) {
                 Button("キャンセル", role: .cancel) {}
@@ -727,6 +732,29 @@ struct SettingsAndPlanTabView: View {
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                 }
                 .font(.subheadline)
+                .padding(.vertical, 4)
+            }
+
+            Divider()
+
+            Button {
+                showBugReportSheet = true
+            } label: {
+                HStack {
+                    Label("不具合・エラーを報告する", systemImage: "ladybug.fill")
+                        .foregroundStyle(Color.redPen)
+                    Spacer()
+                    if !store.lastErrorLog.isEmpty {
+                        Text("直近エラーあり")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.redPen.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.redPen)
+                    }
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }
+                .font(.subheadline.bold())
                 .padding(.vertical, 4)
             }
 
@@ -1411,5 +1439,124 @@ struct LegalDocumentSheet: View {
         3. 免責事項
         文字認識および自動採点の結果は学習補助を目的としています。重要なテスト等の最終確認はご自身でもご確認ください。
         """
+    }
+}
+
+// MARK: - 不具合・エラー報告シート（サーバー送信＋クリップボード自動コピー）
+struct BugReportSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    private let screens = ["採点画面", "教科書・ドリル", "理解度テスト", "設定・APIキー", "その他"]
+    @State private var selectedScreen: String = "採点画面"
+    @State private var errorDetail: String = ""
+    @State private var userNote: String = ""
+    @State private var serverURL: String = UserDefaults.standard.string(forKey: "marutsuke_report_server_url") ?? "http://localhost:3001"
+    @State private var isSending: Bool = false
+    @State private var statusMsg: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("発生した画面") {
+                    Picker("画面", selection: $selectedScreen) {
+                        ForEach(screens, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                Section("エラー内容（直近のエラーを自動取得）") {
+                    TextEditor(text: $errorDetail)
+                        .frame(minHeight: 72)
+                        .font(.caption)
+                }
+
+                Section("何が起きたかメモ（任意）") {
+                    TextEditor(text: $userNote)
+                        .frame(minHeight: 72)
+                        .font(.caption)
+                }
+
+                Section("送信先サーバーURL（任意・日次集計用）") {
+                    TextField("https://... または http://localhost:3001", text: $serverURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.caption)
+                }
+
+                Section {
+                    Button {
+                        UserDefaults.standard.set(serverURL, forKey: "marutsuke_report_server_url")
+                        isSending = true
+                        Task {
+                            let res = await store.submitBugReport(
+                                screen: selectedScreen,
+                                errorDetail: errorDetail,
+                                note: userNote,
+                                serverBaseURL: serverURL
+                            )
+                            statusMsg = res.sentToServer
+                                ? "✅ サーバーへ送信＆クリップボードへコピーしました！"
+                                : "📋 端末に保存＆クリップボードへコピーしました（チャットにそのまま貼り付けできます）"
+                            isSending = false
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isSending {
+                                ProgressView()
+                            } else {
+                                Label("エラー報告を送信（＋コピー）", systemImage: "paperplane.fill")
+                                    .font(.headline.bold())
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isSending || (errorDetail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && userNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+
+                    if let statusMsg {
+                        Text(statusMsg)
+                            .font(.caption.bold())
+                            .foregroundStyle(.green)
+                    }
+                } footer: {
+                    Text("※ APIキーやプリント写真・個人情報は送信されません。送信した内容は1日1回のメンテナンスで確認・修正されます。")
+                }
+
+                if !store.bugReports.isEmpty {
+                    Section("送信履歴（最新5件）") {
+                        ForEach(store.bugReports.prefix(5)) { r in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(r.screen).font(.caption.bold())
+                                    Spacer()
+                                    Text(r.sentToServer ? "送信済" : "端末保存")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(r.sentToServer ? .green : .secondary)
+                                }
+                                if !r.errorText.isEmpty {
+                                    Text(r.errorText).font(.caption2).foregroundStyle(Color.redPen).lineLimit(2)
+                                }
+                                if !r.userNote.isEmpty {
+                                    Text(r.userNote).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("不具合・エラー報告")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+            .onAppear {
+                if errorDetail.isEmpty && !store.lastErrorLog.isEmpty {
+                    errorDetail = store.lastErrorLog
+                }
+            }
+        }
     }
 }
