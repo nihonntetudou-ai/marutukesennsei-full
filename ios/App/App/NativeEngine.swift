@@ -419,23 +419,28 @@ final class AppStore: ObservableObject {
     }
 
     func testGeminiApiKey(_ keyToTest: String?) async -> (ok: Bool, message: String) {
-        let candidate = (keyToTest ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeKey = candidate.isEmpty ? KeychainHelper.loadApiKey(account: currentUser.id) : candidate
+        let rawCandidate = (keyToTest ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeRaw = rawCandidate.isEmpty ? KeychainHelper.loadApiKey(account: currentUser.id) : rawCandidate
+        let activeKey = String(activeRaw.filter { $0.isASCII && !$0.isWhitespace && $0 != "\"" && $0 != "'" })
         guard !activeKey.isEmpty else {
             return (false, "APIキーが入力・保存されていません")
         }
+        let masked = activeKey.count >= 10
+            ? "\(activeKey.prefix(6))...\(activeKey.suffix(4)) (\(activeKey.count)文字)"
+            : "(\(activeKey.count)文字)"
         do {
             _ = try await sendGeminiGenerateContent(
-                parts: [["text": "[\"OK\"] とだけ返してください"]],
+                parts: [["text": "Reply with OK"]],
                 apiKey: activeKey,
                 temperature: 0.0,
-                maxOutputTokens: 256,
+                maxOutputTokens: 128,
                 preferThinkingBudget: 0,
+                useJsonMime: false,
                 timeout: 20
             )
-            return (true, "Gemini APIキーは正常に動作しています！")
+            return (true, "Gemini APIキーは正常に動作しています！[\(masked)]")
         } catch {
-            return (false, "接続エラー: \(error.localizedDescription)")
+            return (false, "接続エラー[\(masked)]: \(error.localizedDescription)")
         }
     }
 
@@ -809,9 +814,10 @@ final class AppStore: ObservableObject {
         temperature: Double,
         maxOutputTokens: Int,
         preferThinkingBudget: Int?,
+        useJsonMime: Bool = true,
         timeout: TimeInterval
     ) async throws -> String {
-        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanKey = String(apiKey.filter { $0.isASCII && !$0.isWhitespace && $0 != "\"" && $0 != "'" })
         guard !cleanKey.isEmpty else {
             throw NSError(domain: "GeminiAPI", code: 400, userInfo: [NSLocalizedDescriptionKey: "APIキーが空です"])
         }
@@ -822,15 +828,18 @@ final class AppStore: ObservableObject {
         }
         attempts.append(("gemini-2.5-flash-lite", 0))
         attempts.append(("gemini-2.0-flash", nil))
+        attempts.append(("gemini-2.0-flash-lite", nil))
 
         var lastError: Error?
         for attempt in attempts {
             guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(attempt.model):generateContent") else { continue }
             var genConfig: [String: Any] = [
-                "responseMimeType": "application/json",
                 "temperature": temperature,
                 "maxOutputTokens": maxOutputTokens
             ]
+            if useJsonMime {
+                genConfig["responseMimeType"] = "application/json"
+            }
             if let tb = attempt.thinking {
                 genConfig["thinkingConfig"] = ["thinkingBudget": tb]
             }
