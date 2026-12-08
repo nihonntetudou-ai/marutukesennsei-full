@@ -893,6 +893,34 @@ final class AppStore: ObservableObject {
         return Data(text.utf8)
     }
 
+    private static var lastWorkingGeminiModel: String? = nil
+
+    private func discoverAvailableGeminiModels(apiKey: String) async -> [String] {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 12
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["models"] as? [[String: Any]]
+        else { return [] }
+
+        let supported = models.compactMap { m -> String? in
+            guard let name = m["name"] as? String,
+                  let methods = m["supportedGenerationMethods"] as? [String],
+                  methods.contains("generateContent") else { return nil }
+            let short = name.replacingOccurrences(of: "models/", with: "")
+            guard short.contains("gemini"), !short.contains("embedding"), !short.contains("tts"), !short.contains("image-generation") else { return nil }
+            return short
+        }
+        // flash系を優先し、新しいバージョンが先に来るよう降順ソート
+        let flash = supported.filter { $0.contains("flash") }.sorted(by: >)
+        let others = supported.filter { !$0.contains("flash") }.sorted(by: >)
+        return Array((flash + others).prefix(4))
+    }
+
     private func sendGeminiGenerateContent(
         parts: [[String: Any]],
         apiKey: String,
@@ -907,17 +935,24 @@ final class AppStore: ObservableObject {
             throw NSError(domain: "GeminiAPI", code: 400, userInfo: [NSLocalizedDescriptionKey: "APIキーが空です"])
         }
 
-        var attempts: [(model: String, thinking: Int?)] = [("gemini-2.5-flash", preferThinkingBudget ?? 0)]
-        if preferThinkingBudget != nil {
-            attempts.append(("gemini-2.5-flash", nil))
+        var attempts: [(model: String, thinking: Int?)] = []
+        if let cached = Self.lastWorkingGeminiModel {
+            attempts.append((cached, nil))
         }
-        attempts.append(("gemini-2.5-flash-lite", 0))
-        attempts.append(("gemini-2.0-flash", nil))
-        attempts.append(("gemini-2.0-flash-lite", nil))
+        let defaults: [(String, Int?)] = [
+            ("gemini-3.5-flash-lite", nil),
+            ("gemini-3.6-flash", nil),
+            ("gemini-3.5-flash", nil),
+            ("gemini-2.5-flash", preferThinkingBudget ?? 0),
+            ("gemini-2.5-flash", nil),
+            ("gemini-2.5-flash-lite", nil),
+        ]
+        for d in defaults where !attempts.contains(where: { $0.model == d.0 && $0.thinking == d.1 }) {
+            attempts.append(d)
+        }
 
-        var lastError: Error?
-        for attempt in attempts {
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(attempt.model):generateContent") else { continue }
+        func executeAttempt(_ attempt: (model: String, thinking: Int?)) async throws -> String? {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(attempt.model):generateContent") else { return nil }
             var genConfig: [String: Any] = [
                 "temperature": temperature,
                 "maxOutputTokens": maxOutputTokens
@@ -939,28 +974,33 @@ final class AppStore: ObservableObject {
             req.setValue(cleanKey, forHTTPHeaderField: "x-goog-api-key")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+            let (data, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+                throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "[\(attempt.model)] \(msg)"])
+            }
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let candidates = json?["candidates"] as? [[String: Any]]
+            let content = candidates?.first?["content"] as? [String: Any]
+            let respParts = content?["parts"] as? [[String: Any]]
+            let nonThought = (respParts ?? []).compactMap { p -> String? in
+                if (p["thought"] as? Bool) == true { return nil }
+                return p["text"] as? String
+            }.joined(separator: "\n")
+            let trimmed = nonThought.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                Self.lastWorkingGeminiModel = attempt.model
+                return trimmed
+            }
+            return nil
+        }
+
+        var lastError: Error?
+        for attempt in attempts {
             do {
-                let (data, response) = try await URLSession.shared.data(for: req)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    let errJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                    let msg = (errJson?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
-                    lastError = NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
-                    // APIキー自体が無効(401/403)なら即終了、400/404/429/5xxは次のフォールバックへ
-                    if http.statusCode == 401 || http.statusCode == 403 {
-                        throw lastError!
-                    }
-                    continue
-                }
-                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let candidates = json?["candidates"] as? [[String: Any]]
-                let content = candidates?.first?["content"] as? [String: Any]
-                let respParts = content?["parts"] as? [[String: Any]]
-                let nonThought = (respParts ?? []).compactMap { p -> String? in
-                    if (p["thought"] as? Bool) == true { return nil }
-                    return p["text"] as? String
-                }.joined(separator: "\n")
-                if !nonThought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return nonThought
+                if let text = try await executeAttempt(attempt) {
+                    return text
                 }
             } catch {
                 lastError = error
@@ -969,6 +1009,19 @@ final class AppStore: ObservableObject {
                 }
             }
         }
+
+        // 既定モデルがすべて終了/非対応の場合は /v1beta/models から利用可能な最新モデルを自動取得して再試行
+        let discovered = await discoverAvailableGeminiModels(apiKey: cleanKey)
+        for modelName in discovered where !attempts.contains(where: { $0.model == modelName }) {
+            do {
+                if let text = try await executeAttempt((modelName, nil)) {
+                    return text
+                }
+            } catch {
+                lastError = error
+            }
+        }
+
         throw lastError ?? NSError(domain: "GeminiAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: "Gemini APIからの応答を取得できませんでした"])
     }
 
@@ -2290,30 +2343,15 @@ final class AppStore: ObservableObject {
     }
 
     private func callGeminiText(prompt: String, apiKey: String) async throws -> String {
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
-        let body: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
-            "generationConfig": [
-                "temperature": 0.5,
-                "thinkingConfig": ["thinkingBudget": 0]
-            ]
-        ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 18
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let candidates = json?["candidates"] as? [[String: Any]]
-        let content = candidates?.first?["content"] as? [String: Any]
-        let parts = content?["parts"] as? [[String: Any]]
-        let text = (parts ?? []).compactMap { p -> String? in
-            if (p["thought"] as? Bool) == true { return nil }
-            return p["text"] as? String
-        }.joined(separator: "\n")
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await sendGeminiGenerateContent(
+            parts: [["text": prompt]],
+            apiKey: apiKey,
+            temperature: 0.5,
+            maxOutputTokens: 2048,
+            preferThinkingBudget: nil,
+            useJsonMime: false,
+            timeout: 22
+        )
     }
 
     func personaText(gentle: String, cool: String, passionate: String) -> String {

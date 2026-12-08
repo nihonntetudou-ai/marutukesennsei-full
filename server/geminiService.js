@@ -1,7 +1,7 @@
 import { AKITA_EXAM_TENDENCIES, buildWeeklyProblems } from './akitaCurriculum.js';
 import { generateProblemsFromTemplates } from './problemGenerator.js';
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'];
 
 export const PERSONA_PROFILES = {
   gentle: {
@@ -86,41 +86,44 @@ async function callGemini(apiKey, parts, expectJson = false, fastMode = false) {
   if (!key) {
     throw new Error('GEMINI_API_KEY_NOT_SET');
   }
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
-  const generationConfig = {
-    temperature: fastMode ? 0.0 : 0.2,
-    maxOutputTokens: 8192,
-    thinkingConfig: { thinkingBudget: fastMode ? 2048 : 0 },
-  };
-  if (expectJson) {
-    generationConfig.responseMimeType = 'application/json';
+  let lastErr = null;
+  for (const model of GEMINI_MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const generationConfig = {
+      temperature: fastMode ? 0.0 : 0.2,
+      maxOutputTokens: 8192,
+    };
+    if (expectJson) {
+      generationConfig.responseMimeType = 'application/json';
+    }
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig,
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      lastErr = new Error(`Gemini API HTTP ${resp.status} (${model}): ${errText.slice(0, 200)}`);
+      if (resp.status === 401 || resp.status === 403) throw lastErr;
+      continue;
+    }
+    const data = await resp.json();
+    const rawParts = data?.candidates?.[0]?.content?.parts || [];
+    const text = rawParts
+      .filter((p) => p && !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+      .trim();
+    if (!text) continue;
+    return expectJson ? safeParseGeminiJson(text) : text;
   }
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': key,
-    },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig,
-    }),
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
-  }
-  const data = await resp.json();
-  const rawParts = data?.candidates?.[0]?.content?.parts || [];
-  const text = rawParts
-    .filter((p) => p && !p.thought && typeof p.text === 'string')
-    .map((p) => p.text)
-    .join('\n')
-    .trim();
-  if (!text) {
-    throw new Error('Empty response from Gemini API');
-  }
-  return expectJson ? safeParseGeminiJson(text) : text;
+  throw lastErr || new Error('Empty response from Gemini API');
 }
 
 function parseDataUrl(dataUrl) {
