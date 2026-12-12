@@ -1451,7 +1451,16 @@ struct BugReportSheet: View {
     @State private var selectedScreen: String = "採点画面"
     @State private var errorDetail: String = ""
     @State private var userNote: String = ""
-    @State private var serverURL: String = UserDefaults.standard.string(forKey: "marutsuke_report_server_url") ?? "http://localhost:3001"
+    @State private var serverURL: String = {
+        if let saved = UserDefaults.standard.string(forKey: "marutsuke_report_server_url"), !saved.isEmpty {
+            return saved
+        }
+        #if DEBUG
+        return "http://localhost:3001"
+        #else
+        return ""
+        #endif
+    }()
     @State private var isSending: Bool = false
     @State private var statusMsg: String?
 

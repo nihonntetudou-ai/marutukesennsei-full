@@ -294,7 +294,7 @@ function sanitizeSettings(settings) {
 function isValidImageDataUrl(val) {
   if (!val) return true;
   if (typeof val !== 'string') return false;
-  return /^data:(image\/[a-z0-9.+-]+|application\/octet-stream)?;?base64,[A-Za-z0-9+/=\s]+$/i.test(val);
+  return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(val);
 }
 
 function findPrintFlexible(weeklyPrints = [], rawId = '') {
@@ -330,6 +330,11 @@ function authRateLimit(req, res, next) {
   const ip = req.ip || req.socket?.remoteAddress || 'local';
   const now = Date.now();
   const windowMs = 15 * 60 * 1000;
+  if (authAttempts.size > 2000) {
+    for (const [k, v] of authAttempts.entries()) {
+      if (now - v.start >= windowMs) authAttempts.delete(k);
+    }
+  }
   const rec = authAttempts.get(ip);
   if (rec && now - rec.start < windowMs) {
     if (rec.count >= 15) {
@@ -421,8 +426,11 @@ function getTrustedOrigin(req) {
     return origin.replace(/\/+$/, '');
   }
   const host = String(req.headers?.host || 'localhost:3001').replace(/[^a-zA-Z0-9.:-]/g, '');
-  const proto = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-  return `${proto}://${host}`;
+  const candidate = `${process.env.NODE_ENV === 'production' ? 'https' : 'http'}://${host}`;
+  if (ALLOWED_ORIGIN_RE.test(candidate) || EXTRA_ALLOWED_ORIGINS.includes(candidate)) {
+    return candidate;
+  }
+  return 'http://localhost:3001';
 }
 
 function verifyDeveloperPromoCode(rawCode) {
@@ -462,7 +470,7 @@ app.use((_req, res, next) => {
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' blob: data: https://checkout.stripe.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com"
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' blob: data: https://checkout.stripe.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com"
   );
   next();
 });
@@ -478,7 +486,7 @@ app.use(
     let isSameOrigin = false;
     try {
       const originHost = new URL(origin).host.toLowerCase();
-      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+      const reqHost = String(req.headers.host || '').toLowerCase();
       isSameOrigin = Boolean(reqHost && originHost === reqHost);
     } catch {
       isSameOrigin = false;
@@ -507,14 +515,17 @@ app.get('/api/health', (_req, res) => {
 // ================= スマホアプリ ダウンロード配信 API =================
 
 function resolveSafePublicOrigin(req) {
-  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001')
+  if (process.env.PUBLIC_ORIGIN) return process.env.PUBLIC_ORIGIN.replace(/\/+$/, '');
+  const reqHost = String(req.headers.host || 'localhost:3001')
     .split(',')[0]
     .trim()
     .replace(/[^a-zA-Z0-9.:-]/g, '');
-  const isHttps =
-    String(req.headers['x-forwarded-proto'] || '').includes('https') ||
-    (process.env.NODE_ENV === 'production' && !reqHost.startsWith('localhost'));
-  return `${isHttps ? 'https' : 'http'}://${reqHost}`;
+  const isHttps = process.env.NODE_ENV === 'production' && !reqHost.startsWith('localhost') && !reqHost.startsWith('127.0.0.1');
+  const candidate = `${isHttps ? 'https' : 'http'}://${reqHost}`;
+  if (ALLOWED_ORIGIN_RE.test(candidate) || EXTRA_ALLOWED_ORIGINS.includes(candidate)) {
+    return candidate;
+  }
+  return 'http://localhost:3001';
 }
 
 app.get('/api/download/info', (_req, res) => {
@@ -1133,7 +1144,7 @@ app.post('/api/prints/:id/grade', async (req, res) => {
     db.schoolNotes.unshift(autoNote);
   }
   db.lastAdvice = await generatePersonalizedAdvice({
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
     weeklyPrints: db.weeklyPrints || [],
     wrongBank: db.wrongBank || [],
     schoolNotes: db.schoolNotes || [],
@@ -1646,7 +1657,7 @@ app.post('/api/understanding-test/grade', async (req, res) => {
   });
 
   db.lastAdvice = await generatePersonalizedAdvice({
-    settings: { ...db.settings, allowAiApi: pro },
+    settings: { ...db.settings, allowAiApi: aiAllowed },
     weeklyPrints: db.weeklyPrints || [],
     wrongBank: db.wrongBank || [],
     schoolNotes: db.schoolNotes || [],
@@ -1676,11 +1687,18 @@ function loadBugReports() {
   }
 }
 
-app.post('/api/bug-reports', (req, res) => {
+function scrubApiKeys(raw) {
+  return String(raw || '')
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/AQ\.[0-9A-Za-z\-_.]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[0-9A-Za-z\-_]{12,}/g, '[REDACTED_KEY]');
+}
+
+app.post('/api/bug-reports', authRateLimit, (req, res) => {
   const b = req.body || {};
   const screen = String(b.screen || '不明').slice(0, 80);
-  const errorText = String(b.errorText || '').slice(0, 1200);
-  const userNote = String(b.userNote || '').slice(0, 1200);
+  const errorText = scrubApiKeys(String(b.errorText || '').slice(0, 1200));
+  const userNote = scrubApiKeys(String(b.userNote || '').slice(0, 1200));
   const platform = String(b.platform || 'iOS').slice(0, 40);
   const appVersion = String(b.appVersion || '2.0').slice(0, 40);
   const osVersion = String(b.osVersion || '').slice(0, 60);
@@ -1704,7 +1722,19 @@ app.post('/api/bug-reports', (req, res) => {
   res.json({ ok: true, id: entry.id, message: 'エラー報告を受け付けました。日次アップデートで確認・修正します！' });
 });
 
-app.get('/api/bug-reports', (_req, res) => {
+app.get('/api/bug-reports', (req, res) => {
+  const expected = String(process.env.ADMIN_BUG_REPORT_TOKEN || '').trim();
+  const authHeader = String(req.headers.authorization || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const supplied = String(req.headers['x-admin-token'] || bearer || '').trim();
+  if (!expected) {
+    return res.status(403).json({ error: '管理トークン（ADMIN_BUG_REPORT_TOKEN）が未設定のため一覧取得は無効です' });
+  }
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: '認証が必要です' });
+  }
   const list = loadBugReports();
   res.json({ count: list.length, reports: list.slice(0, 100) });
 });

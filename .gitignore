@@ -8,3 +8,5 @@ __MACOSX/
 .DS_Store
 *.log
 /tmp/
+server/bug_reports.json
+*.enc.json

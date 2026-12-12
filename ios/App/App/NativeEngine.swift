@@ -1,9 +1,12 @@
+import CommonCrypto
 import CryptoKit
 import Foundation
 import ImageIO
 import Security
+import StoreKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 import Vision
 
@@ -46,12 +49,11 @@ enum KeychainHelper {
     }
 
     static func loadApiKey(account: String) -> String {
-        let candidates = [account, "shared_default", "guest"]
-        for acc in candidates {
-            let v = loadSingleAccountApiKey(account: acc)
-            if !v.isEmpty { return v }
-        }
-        return ""
+        loadSingleAccountApiKey(account: account)
+    }
+
+    static func clearMemoryCache() {
+        memoryCache.removeAll()
     }
 
     private static func loadSingleAccountApiKey(account: String) -> String {
@@ -125,8 +127,11 @@ enum KeychainHelper {
             kSecAttrAccount as String: keyAccount,
         ] as CFDictionary)
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus != errSecSuccess, let url = keyFileURL {
+        if addStatus != errSecSuccess, var url = keyFileURL {
             try? raw.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? url.setResourceValues(rv)
         }
         cachedMasterKey = fresh
         return fresh
@@ -359,6 +364,52 @@ final class AppStore: ObservableObject {
             self.schoolNotes = []
             save()
         }
+        startStoreKitEntitlementSync()
+    }
+
+    private func startStoreKitEntitlementSync() {
+        Task { [weak self] in
+            await self?.verifyStoreKitEntitlements()
+            for await verificationResult in StoreKit.Transaction.updates {
+                if case .verified(let tx) = verificationResult {
+                    await tx.finish()
+                    await self?.verifyStoreKitEntitlements()
+                }
+            }
+        }
+    }
+
+    func verifyStoreKitEntitlements() async {
+        var foundCycle: BillingCycle? = nil
+        var foundExp: Date? = nil
+        for await res in StoreKit.Transaction.currentEntitlements {
+            guard case .verified(let tx) = res else { continue }
+            guard tx.revocationDate == nil else { continue }
+            if let exp = tx.expirationDate, exp <= Date() { continue }
+            if tx.productID.hasSuffix(".yearly") {
+                foundCycle = .yearly; foundExp = tx.expirationDate; break
+            } else if tx.productID.hasSuffix(".monthly") {
+                foundCycle = .monthly; foundExp = tx.expirationDate
+            } else if tx.productID.hasSuffix(".advance.monthly") {
+                foundCycle = foundCycle ?? .advance; foundExp = foundExp ?? tx.expirationDate
+            }
+        }
+        if let cycle = foundCycle {
+            currentUser.isPro = true
+            currentUser.billingCycle = cycle
+            currentUser.planExpiresAt = foundExp
+            save()
+        } else if currentUser.isPro && currentUser.billingCycle != .pass7d {
+            // サブスクの有効なエンタイトルメントがない場合（解約・返金・失効）は無料に戻す
+            if let exp = currentUser.planExpiresAt, exp > Date() {
+                // ローカル7日パス等はそのまま
+            } else {
+                currentUser.isPro = false
+                currentUser.billingCycle = nil
+                currentUser.planExpiresAt = nil
+                save()
+            }
+        }
     }
 
     var aiGaugeMultiplier: Int {
@@ -425,9 +476,6 @@ final class AppStore: ObservableObject {
         guard !activeKey.isEmpty else {
             return (false, "APIキーが入力・保存されていません")
         }
-        let masked = activeKey.count >= 10
-            ? "\(activeKey.prefix(6))...\(activeKey.suffix(4)) (\(activeKey.count)文字)"
-            : "(\(activeKey.count)文字)"
         do {
             _ = try await sendGeminiGenerateContent(
                 parts: [["text": "Reply with OK"]],
@@ -438,9 +486,9 @@ final class AppStore: ObservableObject {
                 useJsonMime: false,
                 timeout: 20
             )
-            return (true, "Gemini APIキーは正常に動作しています！[\(masked)]")
+            return (true, "Gemini APIキーは正常に動作しています！（\(activeKey.count)文字）")
         } catch {
-            return (false, "接続エラー[\(masked)]: \(error.localizedDescription)")
+            return (false, "接続エラー（\(activeKey.count)文字）: \(error.localizedDescription)")
         }
     }
 
@@ -501,12 +549,19 @@ final class AppStore: ObservableObject {
         return list
     }()
 
+    private static func scrubSensitiveTokens(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: #"AIza[0-9A-Za-z\-_]{10,}"#, with: "[REDACTED_KEY]", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"AQ\.[0-9A-Za-z\-_.]{10,}"#, with: "[REDACTED_KEY]", options: .regularExpression)
+        return s
+    }
+
     func showToast(_ msg: String) {
         toastMessage = msg
         if msg.contains("エラー") || msg.contains("失敗") || msg.contains("接続") {
             let df = DateFormatter()
             df.dateFormat = "yyyy/MM/dd HH:mm"
-            lastErrorLog = "[\(df.string(from: Date()))] \(msg)"
+            lastErrorLog = "[\(df.string(from: Date()))] \(Self.scrubSensitiveTokens(msg))"
         }
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -522,8 +577,8 @@ final class AppStore: ObservableObject {
     ) async -> (sentToServer: Bool, reportText: String) {
         let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
         let osVer = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) (\(UIDevice.current.model))"
-        let trimmedErr = errorDetail.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedErr = Self.scrubSensitiveTokens(errorDetail.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmedNote = Self.scrubSensitiveTokens(note.trimmingCharacters(in: .whitespacesAndNewlines))
 
         let reportText = """
         【丸つけ先生 エラー報告】
@@ -532,31 +587,42 @@ final class AppStore: ObservableObject {
         エラー内容：\(trimmedErr.isEmpty ? "（未記入）" : trimmedErr)
         状況メモ：\(trimmedNote.isEmpty ? "（なし）" : trimmedNote)
         """
-        UIPasteboard.general.string = reportText
+        UIPasteboard.general.setItems(
+            [[UTType.plainText.identifier: reportText]],
+            options: [.expirationDate: Date().addingTimeInterval(120), .localOnly: true]
+        )
 
         var sent = false
         let base = serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !base.isEmpty,
-           let url = URL(string: base.hasSuffix("/") ? "\(base)api/bug-reports" : "\(base)/api/bug-reports")
-        {
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 10
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let payload: [String: Any] = [
-                "platform": "iOS",
-                "appVersion": appVer,
-                "osVersion": osVer,
-                "screen": screen,
-                "errorText": trimmedErr,
-                "userNote": trimmedNote
-            ]
-            if let body = try? JSONSerialization.data(withJSONObject: payload) {
-                req.httpBody = body
-                if let (_, resp) = try? await URLSession.shared.data(for: req),
-                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
-                {
-                    sent = true
+        let targetStr = base.hasSuffix("/") ? "\(base)api/bug-reports" : "\(base)/api/bug-reports"
+        if !base.isEmpty, let url = URL(string: targetStr) {
+            let scheme = (url.scheme ?? "").lowercased()
+            let host = (url.host ?? "").lowercased()
+            #if DEBUG
+            let allowedScheme = (scheme == "https") || (scheme == "http" && (host == "localhost" || host == "127.0.0.1"))
+            #else
+            let allowedScheme = (scheme == "https")
+            #endif
+            if allowedScheme {
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 10
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let payload: [String: Any] = [
+                    "platform": "iOS",
+                    "appVersion": appVer,
+                    "osVersion": osVer,
+                    "screen": screen,
+                    "errorText": trimmedErr,
+                    "userNote": trimmedNote
+                ]
+                if let body = try? JSONSerialization.data(withJSONObject: payload) {
+                    req.httpBody = body
+                    if let (_, resp) = try? await URLSession.shared.data(for: req),
+                       let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
+                    {
+                        sent = true
+                    }
                 }
             }
         }
@@ -621,15 +687,52 @@ final class AppStore: ObservableObject {
         return current.map { String(format: "%02x", $0) }.joined()
     }
 
+    private static func pbkdf2Hex(_ password: String, saltBytes: [UInt8], iterations: UInt32 = 600_000) -> String {
+        let pwData = Data(password.utf8)
+        var derived = [UInt8](repeating: 0, count: 32)
+        let status = pwData.withUnsafeBytes { pwPtr in
+            saltBytes.withUnsafeBytes { saltPtr in
+                CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    pwPtr.baseAddress?.assumingMemoryBound(to: Int8.self),
+                    pwData.count,
+                    saltPtr.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    saltBytes.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                    iterations,
+                    &derived,
+                    derived.count
+                )
+            }
+        }
+        guard status == kCCSuccess else { return "" }
+        return derived.map { String(format: "%02x", $0) }.joined()
+    }
+
     static func hashPassword(_ raw: String) -> String {
         var bytes = [UInt8](repeating: 0, count: 16)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         let saltHex = bytes.map { String(format: "%02x", $0) }.joined()
-        let derived = stretchPassword(raw, saltHex: saltHex)
-        return "v2$\(saltHex)$\(derived)"
+        let derived = pbkdf2Hex(raw, saltBytes: bytes)
+        return "v3$\(saltHex)$\(derived)"
     }
 
     static func verifyPassword(_ raw: String, storedHash: String) -> Bool {
+        if storedHash.hasPrefix("v3$") {
+            let parts = storedHash.split(separator: "$", omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return false }
+            let saltHex = String(parts[1])
+            let expected = String(parts[2])
+            var saltBytes: [UInt8] = []
+            var idx = saltHex.startIndex
+            while idx < saltHex.endIndex {
+                let next = saltHex.index(idx, offsetBy: 2, limitedBy: saltHex.endIndex) ?? saltHex.endIndex
+                if let b = UInt8(saltHex[idx..<next], radix: 16) { saltBytes.append(b) }
+                idx = next
+            }
+            guard !saltBytes.isEmpty, !expected.isEmpty else { return false }
+            return pbkdf2Hex(raw, saltBytes: saltBytes) == expected
+        }
         if storedHash.hasPrefix("v2$") {
             let parts = storedHash.split(separator: "$", omittingEmptySubsequences: false)
             guard parts.count == 3 else { return false }
@@ -669,7 +772,7 @@ final class AppStore: ObservableObject {
         guard let idx = accounts.firstIndex(where: { $0.username == clean && Self.verifyPassword(password, storedHash: $0.passwordHash) }) else {
             throw NSError(domain: "Auth", code: 3, userInfo: [NSLocalizedDescriptionKey: "IDまたはパスワードが正しくありません"])
         }
-        if !accounts[idx].passwordHash.hasPrefix("v2$") {
+        if !accounts[idx].passwordHash.hasPrefix("v3$") {
             accounts[idx].passwordHash = Self.hashPassword(password)
         }
         let found = accounts[idx]
@@ -717,11 +820,19 @@ final class AppStore: ObservableObject {
             return
         }
         KeychainHelper.saveApiKey("", account: targetId)
+        KeychainHelper.saveApiKey("", account: "shared_default")
+        KeychainHelper.clearMemoryCache()
+        UserDefaults.standard.removeObject(forKey: "marutsuke_grade_date_\(targetId)")
+        UserDefaults.standard.removeObject(forKey: "marutsuke_grade_count_\(targetId)")
         accounts.removeAll { $0.id == targetId }
+        for i in accounts.indices where accounts[i].linkedStudentId == targetId {
+            accounts[i].linkedStudentId = nil
+        }
         settingsMap.removeValue(forKey: targetId)
         printsMap.removeValue(forKey: targetId)
         wrongMap.removeValue(forKey: targetId)
         notesMap.removeValue(forKey: targetId)
+        aiGaugeMap.removeValue(forKey: targetId)
         if let guest = accounts.first(where: { $0.id == "guest" }) ?? accounts.first {
             switchToAccount(guest)
         } else {
@@ -789,11 +900,9 @@ final class AppStore: ObservableObject {
         currentUser.displayName = adjusted.studentName
         if clearKey {
             KeychainHelper.saveApiKey("", account: currentUser.id)
-            KeychainHelper.saveApiKey("", account: "shared_default")
             apiKeyRevision += 1
         } else if let k = newApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
             KeychainHelper.saveApiKey(k, account: currentUser.id)
-            KeychainHelper.saveApiKey(k, account: "shared_default")
             adjusted.externalAiConsentGranted = true
             settings = adjusted
             apiKeyRevision += 1

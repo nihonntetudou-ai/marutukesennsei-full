@@ -675,7 +675,8 @@ function gradeOcrLinesInHouse(ocrText, print, personaKey) {
 export async function gradeUploadedPrint({ print, imageDataUrl, ocrText, settings, simulatedQuality }) {
   const parsedImg = parseDataUrl(imageDataUrl);
   const personaKey = settings?.teacherPersona || 'gentle';
-  const apiKey = (settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+  const allowAi = settings?.allowAiApi === true;
+  const apiKey = allowAi ? (settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim() : '';
 
   if (apiKey && parsedImg) {
     try {
