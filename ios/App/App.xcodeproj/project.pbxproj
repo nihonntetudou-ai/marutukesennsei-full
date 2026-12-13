@@ -12,11 +12,11 @@
 		A10000022B00000100000001 /* RedPenAndGlassUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000022B00000100000001 /* RedPenAndGlassUI.swift */; };
 		A10000032B00000100000001 /* NativeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000032B00000100000001 /* NativeEngine.swift */; };
 		A10000042B00000100000001 /* PrintsAndGradingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000042B00000100000001 /* PrintsAndGradingViews.swift */; };
-		A10000092B00000100000001 /* CurriculumCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000092B00000100000001 /* CurriculumCatalog.swift */; };
 		A10000052B00000100000001 /* WrongAndReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000052B00000100000001 /* WrongAndReportViews.swift */; };
 		A10000062B00000100000001 /* AdviceNotesSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */; };
 		A10000072B00000100000001 /* MarutsukeSenseiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000072B00000100000001 /* MarutsukeSenseiApp.swift */; };
 		A10000082B00000100000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000082B00000100000001 /* PrivacyInfo.xcprivacy */; };
+		A10000092B00000100000001 /* CurriculumCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000092B00000100000001 /* CurriculumCatalog.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,11 +27,11 @@
 		A20000022B00000100000001 /* RedPenAndGlassUI.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RedPenAndGlassUI.swift; sourceTree = "<group>"; };
 		A20000032B00000100000001 /* NativeEngine.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeEngine.swift; sourceTree = "<group>"; };
 		A20000042B00000100000001 /* PrintsAndGradingViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PrintsAndGradingViews.swift; sourceTree = "<group>"; };
-		A20000092B00000100000001 /* CurriculumCatalog.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CurriculumCatalog.swift; sourceTree = "<group>"; };
 		A20000052B00000100000001 /* WrongAndReportViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WrongAndReportViews.swift; sourceTree = "<group>"; };
 		A20000062B00000100000001 /* AdviceNotesSettingsViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AdviceNotesSettingsViews.swift; sourceTree = "<group>"; };
 		A20000072B00000100000001 /* MarutsukeSenseiApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MarutsukeSenseiApp.swift; sourceTree = "<group>"; };
 		A20000082B00000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A20000092B00000100000001 /* CurriculumCatalog.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CurriculumCatalog.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -113,7 +113,6 @@
 				TargetAttributes = {
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 26.0;
-						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -221,9 +220,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = B2Z9CDQ2W5;
+				DEVELOPMENT_TEAM = 4V6S4W6XMA;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -232,8 +232,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.marutsuke.sensei;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.TAKAHIRO-SASAKI.marutsukesensei-";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -245,9 +247,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = B2Z9CDQ2W5;
+				DEVELOPMENT_TEAM = 4V6S4W6XMA;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -256,8 +259,9 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.marutsuke.sensei;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.TAKAHIRO-SASAKI.marutsukesensei-";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
